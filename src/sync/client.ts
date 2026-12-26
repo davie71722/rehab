@@ -35,7 +35,11 @@ export interface SyncState {
   endedIncident?: string;
 }
 
+/** 有人在操作時較快，閒置時放慢，減少共用後端的負擔 */
 const POLL_MS = 4000;
+const IDLE_POLL_MS = 10_000;
+const ACTIVE_FOR_MS = 60_000;
+let lastChange = 0;
 const TIMEOUT_MS = 25_000;
 const EVENT_LIMIT = 1500;
 const URL_KEY = 'rehab.syncUrl';
@@ -54,7 +58,7 @@ export const useSync = () => useSyncExternalStore((f) => { listeners.add(f); ret
 
 export const syncUrl = () => localStorage.getItem(URL_KEY) ?? import.meta.env.VITE_SYNC_URL ?? '';
 export function setSyncUrl(url: string) {
-  if (!url.trim()) return localStorage.removeItem(URL_KEY);
+  if (!url.trim() || url.trim() === import.meta.env.VITE_SYNC_URL) return localStorage.removeItem(URL_KEY);
   if (!GAS.test(url.trim())) throw new ActionError('網址格式應為 https://script.google.com/macros/s/…/exec');
   localStorage.setItem(URL_KEY, url.trim());
 }
@@ -115,6 +119,7 @@ const saveSession = () => db.meta.put({ key: 'sync', value: session });
 
 /** 收到新的共用內容：保留等待期間本機又做的修改，一併寫回 */
 async function adopt(server: Shared, sent: Shared, rev: number, epoch: string | undefined) {
+  lastChange = Date.now();
   const s = session!;
   await db.transaction('rw', db.tables, async () => {
     const cur = await readLocal(s.incidentId);
@@ -193,7 +198,7 @@ async function restore() {
 }
 
 const ERROR_TEXT: Record<string, string> = {
-  bad_key: '分享金鑰無效', room_not_found: '同步已失效（超過 6 小時沒有人使用）', too_large: '資料量超過同步上限', read_only: '這台是唯讀',
+  bad_key: '分享金鑰無效', room_not_found: '同步已失效，請停止後重新開始', too_large: '資料量超過同步上限', read_only: '這台是唯讀',
 };
 
 export function tick(): Promise<void> {
@@ -209,7 +214,7 @@ export function tick(): Promise<void> {
       if (!healed && session) set({ error: ERROR_TEXT[code] ?? (e instanceof SyncError ? '同步服務忙碌中' : '連不到同步服務') });
     } finally {
       running = undefined;
-      schedule(POLL_MS);
+      schedule(Date.now() - lastChange < ACTIVE_FOR_MS ? POLL_MS : IDLE_POLL_MS);
     }
   })();
   return running;
@@ -245,6 +250,7 @@ async function ended() {
 
 /** 開啟 App 時接續上次的同步 */
 export async function resumeSync() {
+  void finishEnd();
   const saved = (await db.meta.get('sync'))?.value as Session | undefined;
   if (!saved) return;
   session = saved;
@@ -315,7 +321,7 @@ export async function joinSync(invite: Invite) {
     await db.meta.put({ key: 'active', value: incident.id });
     await saveSession();
   });
-  localStorage.setItem(URL_KEY, invite.url);
+  setSyncUrl(invite.url);
   applyRole();
   set({ lastOk: Date.now(), error: undefined, endedIncident: undefined });
   schedule(POLL_MS);
@@ -327,6 +333,23 @@ export async function leaveSync(purge: boolean) {
   await running?.catch(() => undefined);
   await stop();
   if (purge && id) await purgeIncident(id);
+}
+
+interface Ending { url: string; room: string; key: string; rev: number; epoch?: string; state: Sealed }
+/** 共用後端最多每 30 秒備份一次，隔一段時間再寫一次結束標記，才會蓋掉備份裡的最後一版 */
+const BACKUP_GAP_MS = 35_000;
+async function finishEnd() {
+  const e = (await db.meta.get('ending'))?.value as Ending | undefined;
+  if (!e) return;
+  const { url, ...rest } = e;
+  try {
+    const r = await call<Reply>(url, { sync: 'put', ...rest });
+    if (!r.conflict) return void (await db.meta.delete('ending'));
+    await db.meta.put({ key: 'ending', value: { ...e, rev: r.rev, epoch: r.epoch } satisfies Ending });
+  } catch (err) {
+    if (err instanceof SyncError && err.message === 'room_not_found') return void (await db.meta.delete('ending'));
+  }
+  setTimeout(() => void finishEnd(), BACKUP_GAP_MS);
 }
 
 /** 結束所有裝置的同步，後端內容換成結束標記 */
@@ -341,7 +364,11 @@ export async function endSync() {
   for (let i = 0; i < 5; i++) {
     const r = await call<Reply>(s.url, { sync: 'put', room: s.room, key: s.key, rev, epoch, state })
       .catch(() => { schedule(POLL_MS); throw new ActionError('連不到同步服務，尚未結束。請稍後再試'); });
-    if (!r.conflict) return stop();
+    if (!r.conflict) {
+      await db.meta.put({ key: 'ending', value: { url: s.url, room: s.room, key: s.key, rev: r.rev, epoch: r.epoch, state } satisfies Ending });
+      setTimeout(() => void finishEnd(), BACKUP_GAP_MS);
+      return stop();
+    }
     ({ rev, epoch } = r);
   }
   schedule(POLL_MS);

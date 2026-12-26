@@ -34,7 +34,7 @@ export function SyncPage() {
       {!sync.on && (
         <>
           <div className="panel info">
-            <b>同步內容：</b>站點、物資、人員代號與姓名、生命徵象、熱急症紀錄。送出前先加密，同步服務看不到內容。
+            <b>同步內容：</b>站點、物資、人員代號與姓名、生命徵象、熱急症紀錄。送出前先在這台裝置加密，後端（與大傷後送小幫手共用）只存密文，看不到內容。
           </div>
           {ready ? (
             <button type="button" className="btn primary block" disabled={busy} onClick={() => wait(() => startSync(snap.incident.id))}>
@@ -85,11 +85,15 @@ export function SyncPage() {
       {!sync.on && (
         <section className="card stack">
           <JoinField value={paste} onChange={setPaste} />
-          <h2>同步後端</h2>
+          <details>
+          <summary>進階：改用其他同步後端</summary>
+          <div className="stack">
           <label className="field">Google Apps Script 網址
             <input value={url} inputMode="url" autoComplete="off" onChange={(e) => setUrl(e.target.value)} />
           </label>
           <button type="button" className="btn quiet" disabled={url.trim() === syncUrl()} onClick={() => run(async () => { setSyncUrl(url); notify('已儲存同步後端'); setUrl(syncUrl()); })}>儲存網址</button>
+          </div>
+          </details>
         </section>
       )}
     </div>

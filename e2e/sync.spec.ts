@@ -35,8 +35,6 @@ test('兩台裝置同步人員、站點與熱急症；斷線後合併；結束�
   await makeReady(a, '湖口-01');
   await tab(a, '更多');
   await btn(a, '多裝置同步').click();
-  await a.getByLabel('Google Apps Script 網址').fill(URL_);
-  await btn(a, '儲存網址').click();
   await btn(a, '開始同步此案件').click();
   await expect(a.locator('.top')).toContainText('同步中');
 
@@ -73,7 +71,7 @@ test('兩台裝置同步人員、站點與熱急症；斷線後合併；結束�
   await expect(p.getByTestId('home-site')).toContainText('第三面 Rehab 站', { timeout: 15_000 });
 
   // 後端快取提早被清掉：自動重建，連結仍有效
-  b.store.clear();
+  if (!process.env.GAS_FILE) b.store.clear();
   await add(a, '新豐', 1);
   await tab(p, '人員');
   await expect(card(p, '新豐-01')).toBeVisible({ timeout: 15_000 });

@@ -18,9 +18,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      # 同步後端網址：Settings → Secrets and variables → Actions → Variables 新增 SYNC_URL
-      VITE_SYNC_URL: ${{ vars.SYNC_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
