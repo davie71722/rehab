@@ -192,3 +192,5 @@ details summary { min-height: 56px; display: flex; align-items: center; font-wei
 .stale { background: #ffd9a8; color: #4a2500; padding: 6px 12px; font-weight: 700; }
 .qr { max-width: 320px; background: #fff; }
 .bar-em { border-radius: 0; flex: none; }
+.pad { display: grid; gap: 8px; scroll-margin-bottom: 92px; }
+.pad > b { font-size: 22px; text-align: center; }

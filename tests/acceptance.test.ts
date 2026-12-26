@@ -1,4 +1,4 @@
-/** REHAB_SPEC §11「規則引擎必過」，編號與規格一致。第 5、7 項依 2026-12-26 指示修改。 */
+/** REHAB_SPEC §11「規則引擎必過」，編號與規格一致。第 1、5、7 項依 2026-12-26 指示修改。 */
 import { describe, expect, it } from 'vitest';
 import { assess, isLocked, priorOf, type AssessInput } from '../src/engine/assess';
 import { buildAlerts } from '../src/engine/alerts';
@@ -16,13 +16,15 @@ const run = (kind: AssessInput['kind'], vitals: Vitals, p: Person, when: number,
   assess({ kind, vitals, prior: priorOf(p), locked: isLocked(p), rounds, at: when }, P);
 
 describe('§11 規則引擎驗收', () => {
-  it('1 台北情境：司機到場 5 小時、輪次 0、從未評估 → 不可派，且有逾時提醒', () => {
+  it('1（修改）台北情境：司機到場 5 小時、從未評估 → 不進火場免提醒，但絕對不可派', () => {
     const driver = person({ role: '司機／幫浦操作' });
     const people = buildPeople(snap({ persons: [driver] }), at(300), P);
     expect(dispatchList(people, at(300))).toEqual([]);
-    const alerts = buildAlerts(people, [], at(300), P);
-    expect(alerts.map((a) => a.kind)).toEqual(['NON_ENTRY_OVERDUE']);
-    expect(alerts[0]!.personIds).toEqual([driver.id]);
+    expect(buildAlerts(people, [], at(300), P)).toEqual([]);
+    // 設回每 60 分鐘時，提醒會恢復
+    const q = tweak((x) => { x.timing.nonEntryAssessEveryMin = 60; });
+    const again = buildAlerts(buildPeople(snap({ persons: [driver] }), at(300), q), [], at(300), q);
+    expect(again.map((a) => [a.kind, a.personIds])).toEqual([['NON_ENTRY_OVERDUE', [driver.id]]]);
   });
 
   it('2 意識混亂、耳溫 37.2 → 紅色流程', () => {

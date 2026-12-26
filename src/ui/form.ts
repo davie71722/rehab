@@ -21,6 +21,14 @@ export function display(field: NumField, digits = ''): string {
   return `${d.slice(0, 2)}.${d[2]}`;
 }
 
+/** 位數已確定時自動跳下一格：體溫三位；心率、血壓、SpO₂ 開頭為 1、2 者三位，其餘兩位；呼吸兩位 */
+export function isFull(field: NumField, digits: string): boolean {
+  if (decimal(field)) return digits.length === TEMP_DIGITS;
+  if (field === 'spco' || field === 'rh') return digits.length === maxDigits;
+  if (field === 'rr') return digits.length === 2;
+  return digits.length === (/^[12]/.test(digits) ? 3 : 2);
+}
+
 /** 未填完或超出可輸入範圍時回傳 undefined */
 export function parse(field: NumField, digits: string | undefined, p: Protocol): number | undefined {
   if (!digits || (decimal(field) && digits.length < TEMP_DIGITS)) return undefined;

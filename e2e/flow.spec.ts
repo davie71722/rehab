@@ -55,7 +55,6 @@ test('有人倒下：1 秒內開始計時，之後再補是誰；重新整理後
   await btn(page, /記錄體溫與意識/).click();
   await btn(page, '正常', true).click();
   await btn(page, '肛溫', true).click();
-  await page.locator('.tile').first().click();
   await key(page, '386');
   await btn(page, '儲存紀錄').click();
   await expect(page.getByTestId('stop-advice')).toContainText('停止冰浴、擦乾、送醫');
@@ -81,7 +80,7 @@ test('有人倒下：1 秒內開始計時，之後再補是誰；重新整理後
   await expect(btn(page, /評估$|派入|解除/)).toHaveCount(0);
 });
 
-test('計時以時間戳計算：可派 60 分鐘到期、司機逾時、作業逾時', async ({ page }) => {
+test('計時以時間戳計算：可派 60 分鐘到期、司機免量測、作業逾時', async ({ page }) => {
   await page.clock.install({ time: T0 });
   await start(page);
   await add(page, '湖口', 2);
@@ -101,10 +100,11 @@ test('計時以時間戳計算：可派 60 分鐘到期、司機逾時、作業�
 
   await page.clock.fastForward('30:00');
   await expect(page.getByTestId('ready')).toContainText('0 人');
-  await expect(page.locator('[data-kind=NON_ENTRY_OVERDUE]')).toContainText('新豐-01');
+  await expect(page.locator('[data-kind=NON_ENTRY_OVERDUE]')).toHaveCount(0);
   await tab(page, '紀錄');
   await expect(page.getByText('湖口-01 可派逾時，退回未評估')).toBeVisible();
   await tab(page, '人員');
+  await expect(card(page, '新豐-01')).toContainText('不進火場免量測');
   await expect(card(page, '湖口-02')).toContainText('1:01:');
 });
 

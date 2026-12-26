@@ -1,9 +1,9 @@
 import type { Protocol } from '../config/protocol';
-import { isNonEntryOverdue, type PersonInfo } from './people';
+import { isAssessDue, isNonEntryOverdue, type PersonInfo } from './people';
 import { MIN, wholeMin } from './time';
 import type { Emergency } from './types';
 
-export type AlertKind = 'EMERGENCY' | 'WORK_OVERTIME' | 'ARRIVED_OVERDUE' | 'COOLING_OVERDUE' | 'MEDICAL_OVERDUE' | 'SUPPLY_RED' | 'STATION_REVIEW' | 'SUPPLY_LOW' | 'NON_ENTRY_OVERDUE';
+export type AlertKind = 'EMERGENCY' | 'WORK_OVERTIME' | 'ARRIVED_OVERDUE' | 'COOLING_OVERDUE' | 'MEDICAL_OVERDUE' | 'ASSESS_DUE' | 'SUPPLY_RED' | 'STATION_REVIEW' | 'SUPPLY_LOW' | 'NON_ENTRY_OVERDUE';
 
 export interface Alert {
   kind: AlertKind;
@@ -54,6 +54,8 @@ export function buildAlerts(
   add(4, 'COOLING_OVERDUE', cooling, `${cooling.length} 人降溫滿 ${p.cooling.roundMin} 分鐘未重測：${names(cooling)}`);
   const medical = pick('MEDICAL');
   add(4, 'MEDICAL_OVERDUE', medical, `${medical.length} 人醫療評估中，滿 ${p.medical.monitorMaxMin} 分鐘未監測：${names(medical)}`);
+  const due = people.filter(isAssessDue);
+  add(4, 'ASSESS_DUE', due, `${due.length} 人時間到，該做放行評估：${names(due)}`);
   const nonEntry = people.filter((i) => isNonEntryOverdue(i, now, p));
   add(7, 'NON_ENTRY_OVERDUE', nonEntry, `${nonEntry.length} 位非入室人員逾時未評估：${names(nonEntry)}`);
   return alerts.sort((a, b) => a.level - b.level);

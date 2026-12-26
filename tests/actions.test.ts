@@ -48,6 +48,21 @@ describe('建檔與派入', () => {
   });
 });
 
+it('補登已在火場內：作業計時從進場起算、標示未經評估，出來先快篩；已評估過的人不能補登', async () => {
+  await A.addPersons(inc, { unit: '湖口', role: ENTRY_ROLE, count: 5, arrivedSceneAt: at(30), teamSize: 2, insideSince: at(10) }, at(30));
+  const list = await people();
+  expect(list.map((p) => p.team)).toEqual([1, 1, 2, 2, 3]);
+  expect(list[0]).toMatchObject({ status: 'WORKING', statusSince: at(10), arrivedSceneAt: at(10) });
+  expect((await db.rounds.toArray())[0]).toMatchObject({ no: 1, inAt: at(10), backfilled: true });
+  await A.arrivePersons([list[0]!.id], at(35));
+  expect((await A.submitAssessment(list[0]!.id, 'SCREEN', { ...cool, temp: 38.4 }, at(36))).outcome.toStatus).toBe('COOLING');
+  await A.addPersons(inc, { unit: '竹北', role: ENTRY_ROLE, count: 1, arrivedSceneAt: at(30) }, at(30));
+  const b = (await people()).find((p) => p.unit === '竹北')!;
+  await A.registerInside(b.id, at(20), at(31));
+  expect(await get(b.id)).toMatchObject({ status: 'WORKING', statusSince: at(20) });
+  await expect(A.registerInside(b.id, at(20), at(32))).rejects.toThrow('不能補登');
+});
+
 describe('完整循環', () => {
   it('評估 → 派入 → 到站 → 綠 → 休息 → 放行 → 第 2 輪', async () => {
     const [id] = await add();

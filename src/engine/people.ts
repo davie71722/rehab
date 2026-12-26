@@ -1,5 +1,5 @@
 import type { Protocol } from '../config/protocol';
-import { ENTRY_ROLE } from '../config/units';
+import { ENTRY_ROLE, FRONTLINE_ROLES } from '../config/units';
 import { isLocked } from './assess';
 import { requiredRestMin, restRounds } from './release';
 import { byRound, elapsed, MIN } from './time';
@@ -17,6 +17,8 @@ export interface PersonInfo {
   lastAssessedAt?: number;
   /** 作業中或剛出場的這一輪有殘壓早響 */
   lowAir: boolean;
+  /** 開站前已在火場內補登，還沒量過 */
+  backfilled: boolean;
   dueAt?: number;
   overdue: boolean;
   /** 數字越小越急 */
@@ -49,8 +51,9 @@ export const workLimitMin = (roundNo: number, p: Protocol) => byRound(p.work.lim
 
 /** 非入室人員下次應評估時間：到場或上次評估起算（§3.2） */
 function nonEntryDueAt(person: Person, lastAssessedAt: number | undefined, p: Protocol) {
-  if (person.role === ENTRY_ROLE) return undefined;
-  return Math.max(person.arrivedSceneAt, lastAssessedAt ?? 0) + p.timing.nonEntryAssessEveryMin * MIN;
+  const every = p.timing.nonEntryAssessEveryMin;
+  if (every === null || person.role === ENTRY_ROLE) return undefined;
+  return Math.max(person.arrivedSceneAt, lastAssessedAt ?? 0) + every * MIN;
 }
 
 export function isNonEntryOverdue(i: Pick<PersonInfo, 'person' | 'status' | 'lastAssessedAt'>, now: number, p: Protocol) {
@@ -109,6 +112,7 @@ export function buildPeople(s: Snapshot, now: number, p: Protocol): PersonInfo[]
         workMs: rounds.reduce((sum, r) => sum + elapsed(r.inAt, r.outAt ?? now), 0),
         lastAssessedAt: mine.at(-1)?.at,
         lowAir: (status === 'WORKING' || status === 'ARRIVED') && Boolean(rounds.at(-1)?.earlyLowAirAlarm),
+        backfilled: (status === 'WORKING' || status === 'ARRIVED') && Boolean(rounds.at(-1)?.backfilled),
         overdue: false,
         urgency: 0,
       };
@@ -123,6 +127,35 @@ export const byUrgency = (a: PersonInfo, b: PersonInfo) =>
   a.urgency - b.urgency ||
   (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) ||
   a.person.code.localeCompare(b.person.code, 'zh-Hant');
+
+/** 該做放行評估或重測的人：休息滿，或重測時間到 */
+export const isAssessDue = (i: PersonInfo) =>
+  i.overdue && (i.status === 'RESTING' || (i.status === 'UNASSESSED' && i.person.recheckAt !== undefined));
+
+/** 連續評估的名單：時間到的人在前，接著是還沒量過的第一線人員 */
+export const assessQueue = (people: readonly PersonInfo[]) => [
+  ...people.filter(isAssessDue).sort(byUrgency),
+  ...people
+    .filter((i) => i.status === 'UNASSESSED' && i.person.recheckAt === undefined && FRONTLINE_ROLES.includes(i.person.role))
+    .sort(byUrgency),
+];
+
+export interface Team { key: string; unit: string; no: number; members: PersonInfo[]; ready: boolean }
+/** 小組：全員可派才算可整組派入。已停止出勤者不計。 */
+export function teamsOf(people: readonly PersonInfo[]): Team[] {
+  const map = new Map<string, Team>();
+  for (const i of people) {
+    const no = i.person.team;
+    if (!no || i.status === 'OUT') continue;
+    const key = `${i.person.unit}|${no}`;
+    const t = map.get(key) ?? { key, unit: i.person.unit, no, members: [], ready: false };
+    t.members.push(i);
+    map.set(key, t);
+  }
+  return [...map.values()]
+    .map((t) => ({ ...t, ready: t.members.every(canDispatch) }))
+    .sort((a, b) => a.unit.localeCompare(b.unit, 'zh-Hant') || a.no - b.no);
+}
 
 export const canDispatch = (i: PersonInfo) => i.status === 'READY' && !isLocked(i.person);
 

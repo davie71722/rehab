@@ -7,7 +7,7 @@
  * 【月刊】＝消防月刊 115 年 1 月號「救災戰力之續航核心」（引 NFPA 1584）。
  */
 export const PROTOCOL: Protocol = {
-  version: '0.5-draft',
+  version: '0.6-draft',
   /** false 時頁首固定顯示「草案：未經核定，僅供演練」。 */
   approved: false,
 
@@ -23,6 +23,8 @@ export const PROTOCOL: Protocol = {
     restMinByRound: [30],
     tempBelowC: 38.0,
     hrMax: 100,
+    /** 2026-12-26 指示：初次進場前放寬（著裝、到場時心率本來就較快）；回場仍用 hrMax */
+    hrMaxFirstEntry: 110,
     sbpMax: 160,
     dbpMax: 100,
     /** 2026-12-26 指示：收縮壓下限 100，與【指引】一致。null = 未訂，不判斷，畫面須提醒。 */
@@ -60,7 +62,8 @@ export const PROTOCOL: Protocol = {
   /** §3.2 時效 */
   timing: {
     readyValidMin: 60,
-    nonEntryAssessEveryMin: 60,
+    /** 2026-12-26 指示：不進火場就不用量，不提醒（規格原為 60）。要進場仍須完整評估。 */
+    nonEntryAssessEveryMin: null,
     /** §10-3 */
     arrivedOverdueMin: 5,
   },
@@ -160,6 +163,7 @@ export interface Protocol {
     restMinByRound: readonly number[];
     tempBelowC: number;
     hrMax: number;
+    hrMaxFirstEntry: number;
     sbpMax: number;
     dbpMax: number;
     sbpMin: number | null;
@@ -182,7 +186,7 @@ export interface Protocol {
     monitorMin: number;
     monitorMaxMin: number;
   };
-  timing: { readyValidMin: number; nonEntryAssessEveryMin: number; arrivedOverdueMin: number };
+  timing: { readyValidMin: number; nonEntryAssessEveryMin: number | null; arrivedOverdueMin: number };
   work: { limitMinByRound: readonly number[]; considerSwapFromRound: number };
   emergency: {
     goalMin: number;

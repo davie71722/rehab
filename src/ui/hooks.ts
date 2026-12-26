@@ -45,7 +45,7 @@ export type View =
   | { v: 'site' } | { v: 'map' } | { v: 'mapImage' } | { v: 'supply' } | { v: 'demand' } | { v: 'sync' }
   | { v: 'person'; id: string } | { v: 'assess'; id: string } | { v: 'recheck'; id: string }
   | { v: 'screen'; first?: string } | { v: 'arrive' } | { v: 'dispatch' } | { v: 'add' }
-  | { v: 'env' } | { v: 'observe'; id: string } | { v: 'correct'; id: string } | { v: 'incident' };
+  | { v: 'env' } | { v: 'assessFlow' } | { v: 'roster' } | { v: 'report' } | { v: 'observe'; id: string } | { v: 'correct'; id: string } | { v: 'incident' };
 
 /** 畫面切換放在 history.state，網址不帶任何人員資料（§2） */
 export function useNav() {

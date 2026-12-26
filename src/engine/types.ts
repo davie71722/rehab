@@ -26,6 +26,8 @@ export interface Person {
   code: string;
   unit: string;
   name?: string;
+  /** ＋小組編號，同分隊內由 1 起算 */
+  team?: number;
   role: string;
   status: Status;
   statusSince: number;
@@ -55,6 +57,8 @@ export interface WorkRound {
   inAt: number;
   outAt?: number;
   earlyLowAirAlarm?: boolean;
+  /** ＋開站前已在火場內，補登的輪次（未經進場前評估） */
+  backfilled?: boolean;
 }
 
 export type TempMethod = '耳溫' | '額溫' | '肛溫';

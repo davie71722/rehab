@@ -39,7 +39,7 @@ export function releaseCriteria(
     mental: { label: '意識與步態', criterion: '清楚、步態正常' },
     symptoms: { label: '症狀', criterion: '無症狀' },
     temp: { label: '體溫', criterion: `< ${t1(r.tempBelowC)}°C` },
-    hr: { label: '心率', criterion: `≤ ${r.hrMax}／分` },
+    hr: { label: '心率', criterion: `≤ ${rounds <= 0 ? r.hrMaxFirstEntry : r.hrMax}／分` },
     bp: { label: '血壓', criterion: bpCriterion(p) },
     spo2: { label: 'SpO₂', criterion: `≥ ${r.spo2Min}%` },
     rr: { label: '呼吸', criterion: `${r.rrMin}–${r.rrMax}／分` },
@@ -93,7 +93,8 @@ export function protocolTable(p: Protocol): { group: string; rows: [string, stri
         ['不符合後重測', `${p.release.recheckMin} 分鐘`],
         ['轉醫療評估', `休息滿 ${p.release.toMedicalAfterRestMin} 分鐘後不符合，降溫後重測仍不符合`],
         ['可派有效時間', `${p.timing.readyValidMin} 分鐘`],
-        ['非入室人員評估', `每 ${p.timing.nonEntryAssessEveryMin} 分鐘`],
+        ['初次進場前心率', releaseCriteria(p, 0).hr.criterion],
+        ['不進火場的人員', p.timing.nonEntryAssessEveryMin === null ? '免量測；要進場須先完整評估' : `每 ${p.timing.nonEntryAssessEveryMin} 分鐘評估`],
       ],
     },
     {

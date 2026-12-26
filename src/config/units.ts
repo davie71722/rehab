@@ -7,6 +7,8 @@ export const UNITS = [
 
 /** 人員類別，REHAB_SPEC §3.1 */
 export const ENTRY_ROLE = '入室人員';
+/** 會進火場的類別，列入連續評估；其他類別要進場時再個別評估 */
+export const FRONTLINE_ROLES: readonly string[] = [ENTRY_ROLE, '義消', '支援單位'];
 export const ROLES = [
   ENTRY_ROLE, '司機／幫浦操作', '前進指揮所', '幕僚與指揮官', '救護人員', '義消', '支援單位',
 ] as const;

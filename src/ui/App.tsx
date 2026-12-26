@@ -7,7 +7,7 @@ import { buildPeople } from '../engine/people';
 import { logisticsAlerts } from '../engine/logistics';
 import { clock, elapsed, hhmm } from '../engine/time';
 import type { Snapshot } from '../engine/types';
-import { AssessPage, CorrectPage, ObservePage, RecheckPage, ScreenFlow } from './assess';
+import { AssessFlow, AssessPage, CorrectPage, ObservePage, RecheckPage, ScreenFlow } from './assess';
 import { Ctx, type AppCtx, type ConfirmOptions } from './context';
 import { EmergencyView } from './emergency';
 import { unlockAudio, useAlarm, useNav, useNow, useSnapshot, useWakeLock, type View } from './hooks';
@@ -15,7 +15,7 @@ import { JOIN_HASH, joinSync, keepEnded, parseInvite, purgeIncident, resumeSync,
 import { StaleBanner, syncLabel, SyncPage } from './sync';
 import { DemandPage, SupplyPage } from './supplies';
 import { MapImagePage, SitePage } from './station';
-import { AddPeople, Arrive, defaultIncidentName, Dispatch, EnvPage, Home, IncidentForm, Log, muteLabel, People, PersonPage, Settings } from './screens';
+import { AddPeople, Arrive, defaultIncidentName, Dispatch, EnvPage, Home, IncidentForm, Log, muteLabel, People, PersonPage, Report, Roster, Settings } from './screens';
 
 interface Toast { text: string; undo?: string[]; until: number }
 
@@ -168,6 +168,9 @@ export function App() {
       case 'supply': return <SupplyPage />;
       case 'demand': return <DemandPage />;
       case 'sync': return <SyncPage />;
+      case 'assessFlow': return <AssessFlow />;
+      case 'roster': return <Roster />;
+      case 'report': return <Report />;
       case 'env': return <EnvPage />;
       case 'incident': return <IncidentForm initial={snap.incident} onSubmit={saveIncident} onBack={back} />;
     }

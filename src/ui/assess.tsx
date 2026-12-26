@@ -3,7 +3,7 @@ import { PROTOCOL as P } from '../config/protocol';
 import { undo } from '../db/commit';
 import { correctAssessment, refer, submitAssessment, type AssessedResult } from '../db/actions';
 import { assess, isLocked, priorOf, type AssessOutcome } from '../engine/assess';
-import { byUrgency, effectiveAssessments, prevHrOf, type PersonInfo } from '../engine/people';
+import { assessQueue, byUrgency, effectiveAssessments, prevHrOf, type PersonInfo } from '../engine/people';
 import { mentalText } from '../engine/emergency';
 import { restRounds } from '../engine/release';
 import { bpLowerPending, COOL_DOWN_TIP, hydrationText, STATUS_LABEL } from '../engine/text';
@@ -11,7 +11,7 @@ import { hhmm } from '../engine/time';
 import { EXIT_EVENTS, HEAT_SYMPTOMS, LOW_AIR, MEDICAL_SYMPTOMS, MENTAL_SIGNS, redReasons, screen } from '../engine/triage';
 import type { Assessment, TempMethod, Vitals } from '../engine/types';
 import { useApp } from './context';
-import { display, FIELD_LABEL, lastMethod, maxDigits, parse, rememberMethod, toDigits, type Digits, type VitalField } from './form';
+import { display, FIELD_LABEL, isFull, lastMethod, maxDigits, parse, rememberMethod, toDigits, type Digits, type VitalField } from './form';
 import { envText, HeatTag, Keypad, MethodPicker, Readout, StatusChip, SymptomPicker, Title } from './parts';
 
 export const EAR_NOTE = '耳溫只能抓出高的人，不能排除熱中暑。意識異常時，體溫正常也走紅色流程。';
@@ -242,9 +242,29 @@ export function VitalsForm({ spec, initial = {}, method: startMethod, footer }: 
   if (spec.hydrated) vitals.hydrated = hydrated;
   if (spec.medic) vitals.medicOk = medicOk;
   const invalid = spec.numbers.filter((f) => digits[f] && vitals[f] === undefined);
+  // 剛點開已有數值的格子時，第一個數字直接取代舊值
+  const fresh = useRef(false);
+  const rest = useRef<HTMLDivElement>(null);
+  const activate = (f?: VitalField) => { setActive(f); fresh.current = true; };
+  // 鍵盤出現時捲進畫面，不必自己找
+  const pad = useRef<HTMLDivElement>(null);
+  const padOpen = active !== undefined;
+  useEffect(() => { if (padOpen) pad.current?.scrollIntoView({ block: 'end' }); }, [padOpen]);
+  const finish = () => { setActive(undefined); setTimeout(() => rest.current?.scrollIntoView({ block: 'start' }), 0); };
   const next = () => {
-    const i = spec.numbers.indexOf(active!);
-    setActive(spec.numbers[i + 1]);
+    const f = spec.numbers[spec.numbers.indexOf(active!) + 1];
+    if (f) activate(f);
+    else finish();
+  };
+  const type = (f: VitalField, value: string) => {
+    const typed = fresh.current || value.length > (digits[f] ?? '').length;
+    fresh.current = false;
+    setDigits({ ...digits, [f]: value });
+    if (!typed || !isFull(f, value)) return;
+    // SpCO 有儀器才量，不自動跳入
+    const following = spec.numbers[spec.numbers.indexOf(f) + 1];
+    if (!following || following === 'spco') finish();
+    else activate(following);
   };
 
   return (
@@ -252,7 +272,7 @@ export function VitalsForm({ spec, initial = {}, method: startMethod, footer }: 
       <section className="card stack">
         <h2>意識、步態</h2>
         <div className="grid2">
-          <button type="button" className="btn quiet" aria-pressed={mental === true} onClick={() => setMental(true)}>正常</button>
+          <button type="button" className="btn quiet" aria-pressed={mental === true} onClick={() => { setMental(true); if (!digits.temp) activate('temp'); }}>正常</button>
           <button type="button" className={`btn ${mental === false ? 'danger' : 'quiet'}`} onClick={() => setMental(false)}>異常</button>
         </div>
       </section>
@@ -263,7 +283,7 @@ export function VitalsForm({ spec, initial = {}, method: startMethod, footer }: 
           {spec.numbers.map((f) => (
             <button
               key={f} type="button" className={`tile ${invalid.includes(f) && active !== f ? 'bad' : ''}`} aria-pressed={active === f}
-              onClick={() => setActive(active === f ? undefined : f)}
+              onClick={() => activate(active === f ? undefined : f)}
             >
               {FIELD_LABEL[f]}
               <b>{display(f, digits[f])}</b>
@@ -272,14 +292,20 @@ export function VitalsForm({ spec, initial = {}, method: startMethod, footer }: 
           ))}
         </div>
         {active && (
+          <div ref={pad} className="pad">
+          <b className="num">{FIELD_LABEL[active]}　{display(active, digits[active])}</b>
           <Keypad
             value={digits[active] ?? ''}
-            onChange={(v) => setDigits({ ...digits, [active]: v })}
+            replace={fresh.current}
+            onChange={(v) => type(active, v)}
             onNext={next}
+            onPrev={() => activate(spec.numbers[spec.numbers.indexOf(active) - 1] ?? active)}
             nextLabel={active === spec.numbers.at(-1) ? '完成' : '下一項'}
           />
+          </div>
         )}
       </section>
+      <div ref={rest} />
       {spec.symptoms && (
         <section className="card stack">
           <h2>症狀</h2>
@@ -404,9 +430,65 @@ function SubmitBar({ outcome, onSubmit, verb = '' }: { outcome: AssessOutcome; o
   );
 }
 
+interface Flow { left: number; next: (line: string, events: string[]) => void; skip: () => void; last?: React.ReactNode }
+
+/** 連續評估：一位完成自動跳下一位 */
+export function AssessFlow() {
+  const { people, go, run, now } = useApp();
+  const [done, setDone] = useState<string[]>([]);
+  const [currentId, setCurrentId] = useState<string>();
+  const [last, setLast] = useState<{ id: string; line: string; events: string[]; at: number }>();
+  const queue = assessQueue(people).filter((i) => !done.includes(i.person.id));
+  const id = currentId ?? queue[0]?.person.id;
+  useEffect(() => { if (id && id !== currentId) setCurrentId(id); }, [id, currentId]);
+  const lastLine = last && (
+    <div className="panel info" role="status">
+      <b>上一位 {last.line}</b>
+      {last.events.length > 0 && now < last.at + P.ui.undoSec * 1000 && (
+        <button
+          type="button" className="btn"
+          onClick={async () => {
+            if (await run(() => undo(last.events), '已復原，請重新評估')) return;
+            setDone(done.filter((x) => x !== last.id));
+            setCurrentId(last.id);
+            setLast(undefined);
+          }}
+        >復原上一位</button>
+      )}
+    </div>
+  );
+  if (!id) {
+    return (
+      <div className="page">
+        <Title onBack={() => go({ v: 'home' })}>連續評估</Title>
+        {lastLine}
+        <div className="card stack">
+          <h2>{done.length ? '名單已評估完' : '目前沒有需要評估的人'}</h2>
+          <button type="button" className="btn primary" onClick={() => go({ v: 'home' })}>回總覽</button>
+        </div>
+      </div>
+    );
+  }
+  const advance = () => { setDone([...done, id]); setCurrentId(undefined); document.querySelector('.main')?.scrollTo(0, 0); };
+  return (
+    <AssessPage
+      key={id} id={id}
+      flow={{
+        left: queue.length, last: lastLine, skip: advance,
+        next: (line, events) => { setLast({ id, line, events, at: Date.now() }); advance(); },
+      }}
+    />
+  );
+}
+
 /** 進場前評估／放行評估（§4.2） */
-export function AssessPage({ id }: { id: string }) {
+export function AssessPage({ id, flow }: { id: string; flow?: Flow }) {
   const { people, snap, now, back, run, notify, openEmergency } = useApp();
+  /** 單人評估回上一頁；連續評估跳下一位 */
+  const done = (line: string, events: string[] = []) => {
+    if (flow) flow.next(line, events);
+    else { back(); if (line) notify(line, events.length ? events : undefined); }
+  };
   const info = people.find((i) => i.person.id === id);
   const env = snap.envs.at(-1);
   const [failed, setFailed] = useState<AssessOutcome>();
@@ -414,7 +496,7 @@ export function AssessPage({ id }: { id: string }) {
     const to = failed.referral;
     return (
       <div className="page">
-        <Title onBack={back}>{info.person.code} 不符合放行條件</Title>
+        <Title onBack={flow ? undefined : back}>{info.person.code} 不符合放行條件</Title>
         <div className="panel warn stack">
           {failed.reasons.map((r) => <b key={r}>{r}</b>)}
         </div>
@@ -422,12 +504,12 @@ export function AssessPage({ id }: { id: string }) {
         {to && failed.toStatus !== 'MEDICAL' && (
           <div className="card stack">
             <p>這些情形在出場快篩屬於「{STATUS_LABEL[to]}」。要現在轉送嗎？</p>
-            <button type="button" className="btn primary" onClick={async () => { if (await run(() => refer(id, to), `${info.person.code} 轉${STATUS_LABEL[to]}`)) back(); }}>
+            <button type="button" className="btn primary" onClick={async () => { if (await run(() => refer(id, to), flow ? undefined : `${info.person.code} 轉${STATUS_LABEL[to]}`)) done(flow ? `${info.person.code}：轉${STATUS_LABEL[to]}` : ''); }}>
               轉{STATUS_LABEL[to]}
             </button>
           </div>
         )}
-        <button type="button" className="btn" onClick={back}>{to && failed.toStatus !== 'MEDICAL' ? '先不轉，回上一頁' : '完成'}</button>
+        <button type="button" className="btn" onClick={() => done(flow ? `${info.person.code}：不符合放行條件` : '')}>{to && failed.toStatus !== 'MEDICAL' ? '先不轉' : flow ? '下一位' : '完成'}</button>
       </div>
     );
   }
@@ -437,7 +519,13 @@ export function AssessPage({ id }: { id: string }) {
   const prevHr = prevHrOf(snap.assessments, id, now);
   return (
     <div className="page">
-      <Title onBack={back}>{info.person.code} {kind === 'ENTRY' ? '進場前評估' : '放行評估'} <HeatTag show={person.hadEmergency} /></Title>
+      {flow?.last}
+      {flow && (
+        <div className="row"><span className="grow muted">待評估 {flow.left} 人</span>
+          <button type="button" className="btn quiet" onClick={flow.skip}>略過</button>
+        </div>
+      )}
+      <Title onBack={flow ? undefined : back}>{info.person.code} {info.person.name} {kind === 'ENTRY' ? '進場前評估' : '放行評估'} <HeatTag show={person.hadEmergency} /></Title>
       {env && <div className="panel info">{hhmm(env.at)} {envText(env)}</div>}
       <VitalsForm
         spec={{ ...FULL, medic: kind === 'RELEASE' }}
@@ -453,9 +541,10 @@ export function AssessPage({ id }: { id: string }) {
                   if (v.tempMethod) rememberMethod(v.tempMethod);
                   const r = await run(() => submitAssessment(id, kind, v));
                   if (!r) return;
-                  if (r.outcome.result === 'RED') { back(); openEmergency(id); }
-                  else if (r.outcome.result === 'PASS') { back(); notify(`${info.person.code} 已列入可派`, r.events); }
-                  else if (r.outcome.forced) { back(); notify(`${info.person.code} 不可進場，已轉${STATUS_LABEL[r.outcome.toStatus]}`, r.events); }
+                  const { code } = info.person;
+                  if (r.outcome.result === 'RED') { done(flow ? `${code}：紅色流程` : ''); openEmergency(id); }
+                  else if (r.outcome.result === 'PASS') done(`${code} 已列入可派`, r.events);
+                  else if (r.outcome.forced) done(`${code} 不可進場，已轉${STATUS_LABEL[r.outcome.toStatus]}`, r.events);
                   else if (r.outcome.result === 'FAIL') setFailed(r.outcome);
                 }}
               />

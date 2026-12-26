@@ -51,14 +51,10 @@ export const card = (page: Page, code: string) => page.locator(`[data-code="${co
 /** 填完整評估，回傳前停在送出按鈕 */
 export async function fillFull(page: Page, v: Partial<Record<'temp' | 'hr' | 'sbp' | 'dbp' | 'spo2' | 'rr', string>> = {}) {
   await btn(page, '正常', true).click();
-  await page.locator('.tile').first().click();
   const all = { temp: '368', hr: '88', sbp: '128', dbp: '78', spo2: '98', rr: '16', ...v };
   const release = await page.getByRole('heading', { name: /放行評估/ }).count();
-  for (const k of ['temp', 'hr', 'sbp', 'dbp', 'spo2', 'rr'] as const) {
-    await key(page, all[k]);
-    await btn(page, '下一項', true).click();
-  }
-  await btn(page, '完成', true).click(); // SpCO 未量
+  // 每格位數足夠會自動跳下一格
+  for (const k of ['temp', 'hr', 'sbp', 'dbp', 'spo2', 'rr'] as const) await key(page, all[k]);
   if (release) await btn(page, '已確認恢復').click();
   await btn(page, '無症狀', true).click();
   await btn(page, '已補水', true).click();

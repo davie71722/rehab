@@ -3,6 +3,7 @@ import { MARKS, STAFF_ROLES, SUPPLY_ITEMS, WATER, type SupplyItem } from '../con
 import type { Protocol } from '../config/protocol';
 import type { Alert } from './alerts';
 import { coordText, googleMapsUrl } from './coords';
+import { byUrgency, dispatchList, type PersonInfo } from './people';
 import { rehabPlace } from './site';
 import { estimatedWaterPerMin, supplyStatus, type SupplyStatus } from './supply';
 import { hhmm } from './time';
@@ -73,6 +74,30 @@ export function demandText(s: Snapshot, lines: readonly DemandLine[], owner: str
     }),
     `希望 ${hhmm(etaAt)} 前送到`,
     `補給負責人：${owner}`,
+  ].join('\n');
+}
+
+/** 給現場指揮官的一鍵回報（§8 格式）。只含代號與人數，不含姓名與生命徵象。 */
+export function reportText(s: Snapshot, people: readonly PersonInfo[], now: number, p: Protocol): string {
+  const n = (...st: PersonInfo['status'][]) => people.filter((i) => st.includes(i.status)).length;
+  const codes = (list: readonly PersonInfo[]) => list.map((i) => i.person.code).join('、');
+  const ready = dispatchList(people, now);
+  const late = people.filter((i) => i.overdue && i.status !== 'WORKING').sort(byUrgency);
+  const over = people.filter((i) => i.overdue && i.status === 'WORKING');
+  const infos = supplyInfos(s, now, p).filter((i) => i.minutesLeft !== undefined).sort((a, b) => a.minutesLeft! - b.minutesLeft!);
+  const pending = s.orders.filter((o) => o.receivedAt === undefined);
+  return [
+    `${p.approved ? '' : '〔演練〕'}【Rehab 回報】${hhmm(now)}`,
+    `案件：${[s.incident.location, s.incident.name].filter(Boolean).join(' ')}｜站點：${rehabPlace(s.station)}`,
+    `可派 ${ready.length} 人${ready.length ? `：${codes(ready)}` : ''}`,
+    `作業中 ${n('WORKING')}｜待篩檢 ${n('ARRIVED')}｜休息 ${n('RESTING')}｜降溫 ${n('COOLING')}｜醫療 ${n('MEDICAL')}｜熱急症 ${n('EMERGENCY')}`,
+    ...(over.length ? [`作業逾時 ${over.length}：${codes(over)}`] : []),
+    ...(late.length ? [`逾時未測 ${late.length}：${codes(late)}`] : []),
+    ...infos.slice(0, 2).map((i) => {
+      const eta = i.pending[0]?.etaAt;
+      return `${i.item.id}約可撐 ${Math.floor(i.minutesLeft!)} 分鐘${i.estimated ? '（估算）' : ''}${eta ? `，補給預計 ${hhmm(eta)} 到` : ''}`;
+    }),
+    ...(pending.length ? [`需求：${pending.map((o) => `${o.item} ${o.qty} ${o.unit}`).join('、')}`] : []),
   ].join('\n');
 }
 

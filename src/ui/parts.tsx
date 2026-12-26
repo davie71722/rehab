@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { PROTOCOL as P } from '../config/protocol';
-import { ROLES, UNITS } from '../config/units';
+import { FRONTLINE_ROLES, ROLES, UNITS } from '../config/units';
 import { workLimitMin, readyExpiresAt, type PersonInfo } from '../engine/people';
 import { heatLoad } from '../engine/heat';
 import { requiredRestMin, restRounds } from '../engine/release';
@@ -39,6 +39,7 @@ export function timerOf(i: PersonInfo, now: number): { label: string; value: str
       };
     case 'READY': return { label: '可派剩餘', value: clock(readyExpiresAt(x, P) - now) };
     case 'UNASSESSED':
+      if (!FRONTLINE_ROLES.includes(x.role) && !x.recheckAt) return { label: '到場，不進火場免量測', value: since(x.arrivedSceneAt) };
       return x.recheckAt ? { label: `${hhmm(x.recheckAt)} 重測`, value: since(x.statusSince) } : { label: '到場', value: since(x.arrivedSceneAt) };
     case 'MEDICAL':
       return {
@@ -49,16 +50,19 @@ export function timerOf(i: PersonInfo, now: number): { label: string; value: str
   }
 }
 
-export function Keypad({ value, onChange, onNext, nextLabel = '下一項', nextDisabled, danger }: {
-  value: string; onChange: (v: string) => void; onNext: () => void; nextLabel?: string; nextDisabled?: boolean; danger?: boolean;
+export function Keypad({ value, onChange, onNext, onPrev, nextLabel = '下一項', nextDisabled, danger, replace }: {
+  value: string; onChange: (v: string) => void; onNext: () => void; onPrev?: () => void;
+  nextLabel?: string; nextDisabled?: boolean; danger?: boolean;
+  /** 下一個數字取代目前的值 */
+  replace?: boolean;
 }) {
-  const press = (d: string) => value.length < maxDigits && onChange(value + d);
+  const press = (d: string) => (replace ? onChange(d) : value.length < maxDigits && onChange(value + d));
   return (
     <div className="keys" role="group" aria-label="數字鍵盤">
       {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
         <button key={d} type="button" onClick={() => press(d)}>{d}</button>
       ))}
-      <button type="button" className="word" onClick={() => onChange(value.slice(0, -1))}>退格</button>
+      <button type="button" className="word" onClick={() => (value ? onChange(value.slice(0, -1)) : onPrev?.())}>退格</button>
       <button type="button" onClick={() => press('0')}>0</button>
       <button type="button" className={`word ${danger ? 'danger' : 'next'}`} disabled={nextDisabled} onClick={onNext}>{nextLabel}</button>
     </div>
@@ -147,4 +151,17 @@ export const Title = ({ children, onBack }: { children: ReactNode; onBack?: () =
     {onBack && <button type="button" className="btn quiet" onClick={onBack}>返回</button>}
     <h1 className="grow">{children}</h1>
   </div>
+);
+
+/** 代號或姓名搜尋；只打數字也找得到，例如 7 → 湖口-07 */
+export function matches(i: PersonInfo, q: string): boolean {
+  const t = q.trim();
+  if (!t) return true;
+  if (/^\d+$/.test(t)) return Number(i.person.code.split('-').at(-1)) === Number(t);
+  return i.person.code.includes(t) || Boolean(i.person.name?.includes(t));
+}
+export const SearchBox = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
+  <label className="field">搜尋代號或姓名
+    <input type="search" value={value} autoComplete="off" placeholder="例如 7、湖口-07" onChange={(e) => onChange(e.target.value)} />
+  </label>
 );

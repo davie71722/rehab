@@ -97,23 +97,57 @@ function newPerson(incidentId: string, unit: string, role: string, code: string,
   };
 }
 
+const backfill = (p: Person, inAt: number): WorkRound => ({
+  id: `${p.id}-r1`, incidentId: p.incidentId, personId: p.id, no: 1, inAt, backfilled: true,
+});
+
+/** 補登：已建檔但未評估的人其實已在火場內。只記錄事實並標示，不是放行。 */
+export const registerInside = (personId: string, inAt: number, now = Date.now()) =>
+  tx(async () => {
+    const p = await getPerson(personId);
+    if (p.status !== 'UNASSESSED' || (await roundsOf(personId)).length) throw new ActionError(`${p.code} 不能補登，請先完成評估`);
+    const at = Math.min(inAt, now);
+    return [
+      await commit({ incidentId: p.incidentId, personId, at: now, action: `${p.code} 補登為已在火場內，未經進場前評估` }, [
+        changed('persons', p, enter('WORKING', at)),
+        created('rounds', backfill(p, at)),
+      ]),
+    ];
+  });
+
+export const setTeam = (personId: string, team: number, now = Date.now()) =>
+  tx(async () => {
+    const p = await getPerson(personId);
+    return [
+      await commit({ incidentId: p.incidentId, personId, at: now, action: `${p.code} ${team ? `編入第 ${team} 組` : '不編組'}` }, [
+        changed('persons', p, { team: team || undefined }),
+      ]),
+    ];
+  });
+
 /** 批次建檔（§8） */
 export const addPersons = (
   incidentId: string,
-  input: { unit: string; role: string; count: number; arrivedSceneAt: number },
+  /** teamSize：每組人數；insideSince：開站前已在火場內者的進場時間 */
+  input: { unit: string; role: string; count: number; arrivedSceneAt: number; teamSize?: number; insideSince?: number },
   now = Date.now(),
 ) =>
   tx(async () => {
     const prefix = codePrefix(input.unit);
     const first = await nextNumber(incidentId, prefix);
-    const people = Array.from({ length: input.count }, (_, k) =>
-      newPerson(incidentId, input.unit, input.role, codeOf(prefix, first + k), Math.min(input.arrivedSceneAt, now), now),
-    );
+    const teams = (await db.persons.where('incidentId').equals(incidentId).toArray()).filter((p) => p.unit === input.unit).map((p) => p.team ?? 0);
+    const lastTeam = Math.max(0, ...teams);
+    const inside = input.insideSince === undefined ? undefined : Math.min(input.insideSince, now);
+    const people = Array.from({ length: input.count }, (_, k): Person => ({
+      ...newPerson(incidentId, input.unit, input.role, codeOf(prefix, first + k), Math.min(input.arrivedSceneAt, inside ?? now, now), now),
+      ...(input.teamSize ? { team: lastTeam + 1 + Math.floor(k / input.teamSize) } : {}),
+      ...(inside === undefined ? {} : enter('WORKING', inside)),
+    }));
     const range = people.length > 1 ? `${people[0]!.code} 至 ${people.at(-1)!.code}` : people[0]!.code;
     return [
       await commit(
-        { incidentId, at: now, action: `建檔 ${people.length} 人（${input.role}）：${range}` },
-        people.map((p) => created('persons', p)),
+        { incidentId, at: now, action: `建檔 ${people.length} 人（${input.role}）：${range}${inside === undefined ? '' : '，補登為已在火場內，未經進場前評估'}` },
+        [...people.map((p) => created('persons', p)), ...(inside === undefined ? [] : people.map((p) => created('rounds', backfill(p, inside))))],
       ),
     ];
   });

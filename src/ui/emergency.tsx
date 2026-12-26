@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PROTOCOL as P } from '../config/protocol';
 import { ENTRY_ROLE } from '../config/units';
 import {
@@ -12,7 +12,7 @@ import type { CoolingMethod, Emergency } from '../engine/types';
 import { AssessmentLine, ObserveForm } from './assess';
 import { useApp } from './context';
 import { copyText } from './hooks';
-import { RolePicker, StatusChip, Title, UnitPicker } from './parts';
+import { matches, RolePicker, SearchBox, StatusChip, Title, UnitPicker } from './parts';
 
 const DANGER = ['嘔吐', '抽搐', '呼吸道無法維持', '心跳停止'] as const;
 
@@ -25,6 +25,8 @@ export function EmergencyView({ emergency: e, all, onSelect, onClose, alarm }: {
 }) {
   const { snap, now, run, confirm, notify, go } = useApp();
   const [panel, setPanel] = useState<'identify' | 'record' | null>(null);
+  // 指認或記錄後回到頂端，計時與降溫按鈕一定看得到
+  useEffect(() => { document.querySelector('.overlay')?.scrollTo(0, 0); }, [panel]);
   const person = snap.persons.find((p) => p.id === e.personId)!;
   const { assessments: mine, coolings: cools } = emergencyRecords(e, snap);
   const ms = elapsed(e.startedAt, now);
@@ -60,7 +62,7 @@ export function EmergencyView({ emergency: e, all, onSelect, onClose, alarm }: {
             {method}進行中 {clock(elapsed(running.startAt, now))}，按下結束
           </button>
         ) : (
-          <button type="button" className="btn block" onClick={() => run(() => startCooling(person.id, method))}>{start}</button>
+          <button type="button" className={`btn block ${method === '冰浴' ? 'primary' : ''}`} onClick={() => run(() => startCooling(person.id, method))}>{start}</button>
         )}
       </>
     );
@@ -74,12 +76,12 @@ export function EmergencyView({ emergency: e, all, onSelect, onClose, alarm }: {
     { text: '呼叫 EMT-P 與救護車，通知現場指揮官', action: <StepButton id="1" /> },
     { text: '脫除裝備與衣物；如有化學暴露，同步沖洗除污', action: <StepButton id="2" /> },
     {
-      text: '全身泡冰水（充氣泳池＋冰塊水），攪動水流，保護呼吸道、全程有人扶住頭頸',
-      action: <CoolButton method="冰浴" start="開始冰浴" />,
+      text: '冰浴：全身泡冰水（充氣泳池＋冰塊水），攪動水流，保護呼吸道、全程有人扶住頭頸',
+      action: null,
     },
     {
       text: '沒有冰浴時：全身持續淋水＋強風，不可等待器材',
-      action: <CoolButton method="灑水吹風" start="開始淋水＋強風" />,
+      action: null,
     },
     {
       text: `每 ${P.emergency.recordEveryMin} 分鐘記錄體溫與意識`,
@@ -105,12 +107,16 @@ export function EmergencyView({ emergency: e, all, onSelect, onClose, alarm }: {
       <h1 style={{ textAlign: 'center', fontSize: 28 }}>先降溫，再送醫</h1>
       <div className="cols">
         <div className="stack">
+          <div className="timer" role="timer" data-testid="collapse-timer">{clock(ms)}</div>
+          <div className="stack">
+            <CoolButton method="冰浴" start="開始冰浴" />
+            <CoolButton method="灑水吹風" start="開始淋水＋強風" />
+          </div>
           {unknown ? (
-            <button type="button" className="btn primary block" onClick={() => setPanel('identify')}>確認倒下的人是誰</button>
+            <button type="button" className="btn block" onClick={() => setPanel('identify')}>確認倒下的人是誰</button>
           ) : (
             <p style={{ textAlign: 'center' }}><b style={{ fontSize: 22 }}>{person.code}</b>　{person.role}</p>
           )}
-          <div className="timer" role="timer" data-testid="collapse-timer">{clock(ms)}</div>
           <div>
             <div className="bar"><i style={{ width: `${(ms / span) * 100}%` }} /><u style={{ left: `${(goal / span) * 100}%` }} /></div>
             <div className="barlabel"><span style={{ left: `${(goal / span) * 100}%` }}>{P.emergency.goalMin} 分鐘目標</span></div>
@@ -210,8 +216,9 @@ function Identify({ emergency: e, onDone }: { emergency: Emergency; onDone: () =
   const [role, setRole] = useState<string>(ENTRY_ROLE);
   const order = ['WORKING', 'ARRIVED'];
   const rank = (s: string) => (order.includes(s) ? order.indexOf(s) : order.length);
+  const [q, setQ] = useState('');
   const list = people
-    .filter((i) => i.status !== 'EMERGENCY' && i.person.unit !== UNKNOWN_UNIT)
+    .filter((i) => i.status !== 'EMERGENCY' && i.person.unit !== UNKNOWN_UNIT && matches(i, q))
     .sort((a, b) => rank(a.status) - rank(b.status) || a.person.code.localeCompare(b.person.code, 'zh-Hant'));
   return (
     <div className="page">
@@ -231,6 +238,7 @@ function Identify({ emergency: e, onDone }: { emergency: Emergency; onDone: () =
       ) : (
         <>
           <button type="button" className="btn block" onClick={() => setIsNew(true)}>尚未建檔的人</button>
+          <SearchBox value={q} onChange={setQ} />
           <div className="people">
             {list.map((i) => (
               <button
@@ -242,7 +250,7 @@ function Identify({ emergency: e, onDone }: { emergency: Emergency; onDone: () =
                   if (ok) { await run(() => identify(e.id, i.person.id)); onDone(); }
                 }}
               >
-                <b className="grow" style={{ textAlign: 'left' }}>{i.person.code}</b><StatusChip status={i.status} />
+                <b className="grow" style={{ textAlign: 'left' }}>{i.person.code} {i.person.name}</b><StatusChip status={i.status} />
               </button>
             ))}
           </div>

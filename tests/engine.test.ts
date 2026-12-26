@@ -3,7 +3,9 @@ import { buildAlerts } from '../src/engine/alerts';
 import { assess, isLocked, priorOf, type AssessInput } from '../src/engine/assess';
 import { emergencyRecords, handoverText, nextRecordAt, stopAdvice } from '../src/engine/emergency';
 import { heatLoad } from '../src/engine/heat';
-import { buildPeople, byUrgency, dispatchList, effectiveAssessments, workLimitMin } from '../src/engine/people';
+import { reportText } from '../src/engine/logistics';
+import { isFull } from '../src/ui/form';
+import { assessQueue, teamsOf, buildPeople, byUrgency, dispatchList, effectiveAssessments, workLimitMin } from '../src/engine/people';
 import { evaluateRelease } from '../src/engine/release';
 import { supplyLevel, supplyStatus, estimatedWaterPerMin } from '../src/engine/supply';
 import { clock } from '../src/engine/time';
@@ -37,13 +39,17 @@ describe('放行評估', () => {
   const ctx = { rounds: 0, restMin: 0, locked: false };
   it.each<[Vitals, boolean]>([
     [{ temp: 37.9 }, true], [{ temp: 38.0 }, false],
-    [{ hr: 100 }, true], [{ hr: 101 }, false],
+    [{ hr: 110 }, true], [{ hr: 111 }, false],
     [{ sbp: 160 }, true], [{ sbp: 161 }, false], [{ sbp: 100 }, true], [{ sbp: 99 }, false], [{ dbp: 100 }, true], [{ dbp: 101 }, false],
     [{ spo2: 95 }, true], [{ spo2: 94 }, false],
     [{ rr: 12 }, true], [{ rr: 11 }, false], [{ rr: 20 }, true], [{ rr: 21 }, false],
     [{ symptoms: ['頭痛'] }, false], [{ hydrated: false }, false], [{ mentalNormal: false }, false],
   ])('%o → %s', (v, ok) => expect(evaluateRelease({ ...OK_VITALS, ...v }, ctx, P).passed).toBe(ok));
 
+  it('心率：初次進場 ≤ 110，回場 ≤ 100', () => {
+    const hr = (v: number, rounds: number) => evaluateRelease({ ...OK_VITALS, hr: v }, { rounds, restMin: 60, locked: false }, P).passed;
+    expect([hr(110, 0), hr(111, 0), hr(100, 1), hr(101, 1)]).toEqual([true, false, true, false]);
+  });
   it('任何一項未填都不通過', () => {
     for (const k of ['mentalNormal', 'symptoms', 'temp', 'hr', 'sbp', 'dbp', 'spo2', 'rr', 'hydrated'] as const) {
       const r = evaluateRelease({ ...OK_VITALS, [k]: undefined }, ctx, P);
@@ -204,11 +210,12 @@ describe('名單、排序、警示', () => {
     const s = snap({ persons: [rest, late, low], rounds: [{ ...round(low.id, 1, at(0), at(9)), earlyLowAirAlarm: true }] });
     expect(buildPeople(s, at(10), P).sort(byUrgency).map((i) => i.person.code)).toEqual(['2', '1', '3']);
   });
-  it('非入室人員評估後重新起算 60 分鐘；入室人員不套用', () => {
+  it('（可設定）非入室人員每 60 分鐘提醒；入室人員不套用', () => {
+    const q = tweak((x) => { x.timing.nonEntryAssessEveryMin = 60; });
     const d = person({ role: '幕僚與指揮官', status: 'UNASSESSED' });
     const f = person();
     const s = snap({ persons: [d, f], assessments: [assessment(d.id, at(50), { kind: 'ENTRY', toStatus: 'UNASSESSED' })] });
-    const kinds = (m: number) => buildAlerts(buildPeople(s, at(m), P), [], at(m), P).map((a) => a.personIds);
+    const kinds = (m: number) => buildAlerts(buildPeople(s, at(m), q), [], at(m), q).map((a) => a.personIds);
     expect(kinds(109)).toEqual([]);
     expect(kinds(110)).toEqual([[d.id]]);
   });
@@ -261,6 +268,41 @@ describe('消防署指引', () => {
     expect(kinds([assessment(m.id, at(15), { toStatus: 'MEDICAL' })], 29)).toEqual([]);
     expect(run('RECHECK', { mentalNormal: true, hr: 90 }, m, at(15))).toMatchObject({ result: 'RECORDED', toStatus: 'MEDICAL', patch: {} });
     expect(run('RECHECK', { mentalNormal: false }, m, at(15)).toStatus).toBe('EMERGENCY');
+  });
+});
+
+describe('連續評估、小組、回報', () => {
+  const rest = person({ code: '湖口-01', status: 'RESTING', restStartedAt: at(0), team: 1 });
+  const fresh = person({ code: '湖口-02', team: 1 });
+  const driver = person({ code: '湖口-03', role: '司機／幫浦操作' });
+  const s = snap({ persons: [driver, fresh, rest], rounds: [round(rest.id, 1, at(-30), at(-5))] });
+  it('休息滿就警示；連續評估先排時間到的人，不含司機', () => {
+    const p30 = buildPeople(s, at(30), P);
+    expect(buildAlerts(p30, [], at(30), P).map((a) => [a.kind, a.personIds])).toEqual([['ASSESS_DUE', [rest.id]]]);
+    expect(assessQueue(p30).map((i) => i.person.code)).toEqual(['湖口-01', '湖口-02']);
+    const p29 = buildPeople(s, at(29), P);
+    expect(buildAlerts(p29, [], at(29), P)).toEqual([]);
+    expect(assessQueue(p29).map((i) => i.person.code)).toEqual(['湖口-02']);
+  });
+  it('重測時間未到的人不重複出現', () => {
+    const wait = snap({ persons: [{ ...fresh, recheckAt: at(20) }] });
+    expect(assessQueue(buildPeople(wait, at(19), P))).toHaveLength(0);
+    expect(assessQueue(buildPeople(wait, at(20), P))).toHaveLength(1);
+  });
+  it('全員可派才算整組可派；停止出勤者不計', () => {
+    const mk = (status: Person['status']) => person({ status, readyAt: at(0), team: 2 });
+    const ready = (...st: Person['status'][]) => teamsOf(buildPeople(snap({ persons: st.map(mk) }), at(1), P))[0]!.ready;
+    expect([ready('READY', 'READY'), ready('READY', 'RESTING'), ready('READY', 'OUT')]).toEqual([true, false, true]);
+  });
+  it('回報文字：人數、逾時、物資；不含姓名與數值', () => {
+    const named = snap({ ...s, persons: [{ ...rest, name: '王小明' }, fresh, driver], counts: [{ id: 'c', incidentId: 'i', item: '飲用水', at: at(30), remaining: 2 }] });
+    const t = reportText(named, buildPeople(named, at(31), P), at(31), P);
+    for (const x of ['可派 0 人', '休息 1', '逾時未測 1：湖口-01', '飲用水約可撐']) expect(t).toContain(x);
+    expect(t).not.toContain('王小明');
+  });
+  it('數字鍵自動跳格的位數', () => {
+    expect([isFull('temp', '37'), isFull('temp', '374'), isFull('hr', '88'), isFull('hr', '11'), isFull('hr', '112'), isFull('dbp', '78'), isFull('spo2', '98'), isFull('spo2', '10'), isFull('rr', '16')])
+      .toEqual([false, true, true, false, true, true, true, false, true]);
   });
 });
 

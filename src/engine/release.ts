@@ -71,7 +71,7 @@ export function evaluateRelease(v: Vitals, ctx: ReleaseContext, p: Protocol): Re
     v.temp === undefined ? 'missing' : judge(v.temp < r.tempBelowC),
     v.temp === undefined ? undefined : `${t1(v.temp)}°C`,
   );
-  add('hr', v.hr === undefined ? 'missing' : judge(v.hr <= r.hrMax), v.hr?.toString());
+  add('hr', v.hr === undefined ? 'missing' : judge(v.hr <= (ctx.rounds <= 0 ? r.hrMaxFirstEntry : r.hrMax)), v.hr?.toString());
 
   const bpMissing = v.sbp === undefined || v.dbp === undefined;
   const sbpBad = v.sbp !== undefined && !within(v.sbp, r.sbpMin, r.sbpMax);
