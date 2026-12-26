@@ -26,6 +26,8 @@ export interface Person {
   code: string;
   unit: string;
   name?: string;
+  /** ＋姓名或分隊由照片辨識、沒有把握，等使用者確認 */
+  unsure?: boolean;
   /** ＋小組編號，同分隊內由 1 起算 */
   team?: number;
   role: string;

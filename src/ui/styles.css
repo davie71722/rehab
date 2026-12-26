@@ -131,7 +131,7 @@ h2 { font-size: 19px; line-height: 1.35; }
 .tile.bad { border-color: var(--warn); }
 
 .field { display: grid; gap: 4px; }
-.field input { width: 100%; min-height: 56px; border: 2px solid var(--line); border-radius: 10px; background: var(--surface); padding: 8px 12px; }
+.field input, .field select { width: 100%; min-width: 0; font: inherit; color: inherit; min-height: 56px; border: 2px solid var(--line); border-radius: 10px; background: var(--surface); padding: 8px 12px; }
 
 .items li { display: grid; grid-template-columns: 28px 1fr; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .items li:last-child { border-bottom: 0; }
@@ -237,3 +237,7 @@ details summary { min-height: 56px; display: flex; align-items: center; font-wei
   .foot .pad.picker { max-width: 860px; margin: 0 auto; width: 100%; }
   .tr .cell { scroll-margin-bottom: 170px; }
 }
+.latest { position: absolute; left: 0; right: 0; bottom: 0; min-height: 56px; border: 0; background: rgb(20 60 38 / 0.94); color: #fff; font-size: 21px; font-weight: 700; cursor: pointer; padding: 6px 10px; }
+.latest.warn { background: #ffd9a8; color: #4a2500; }
+.latest small { display: block; font-size: 17px; }
+[data-taken] { scroll-margin-top: 8px; }

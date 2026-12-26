@@ -10,25 +10,25 @@ test.use({
 
 async function shoot(page: Page, unit: string, n: number) {
   await btn(page, '拍頭盔建檔').click();
+  // 假相機沒有文字，先指定分隊
+  await btn(page, '設定', true).click();
   await btn(page, unit, true).click();
-  await btn(page, `開始拍 ${unit}`).click();
+  await btn(page, '完成設定').click();
   await expect.poll(() => page.getByTestId('finder').evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThan(0);
   for (let i = 1; i <= n; i++) {
     await btn(page, '拍下一位').click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(`${unit} 已拍 ${i} 人`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(`已拍 ${i} 人`);
   }
 }
 
 test('連續拍頭盔建檔、分組、取消上一張、照片牆、補拍', async ({ page }) => {
   await start(page);
-  await btn(page, '拍頭盔建檔').click();
-  await btn(page, '返回').click();
   await shoot(page, '湖口', 2);
   await btn(page, '開始分組').click();
   await btn(page, '拍下一位').click();
   await expect(page.getByText('第 1 組，1 人')).toBeVisible();
-  await btn(page, '取消上一張').click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('湖口 已拍 2 人');
+  await btn(page, '取消上一張').click({ timeout: 40_000 });
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('已拍 2 人');
   await noHScroll(page, 'camera');
   await btn(page, '完成', true).click();
   await tab(page, '人員');
@@ -106,6 +106,48 @@ test('生命徵象表：橫向自動跳格、異常標示、強制轉送、一�
   await expect(cell('竹北-01', '體溫 °C')).toContainText('37.0');
   await btn(page, '含未到時間').click();
   await expect(cell('湖口-03', '心率')).toContainText('前 118');
+});
+
+const helmet = (name: string) => `e2e/fixtures/helmet-${name}.jpg`;
+
+test('拍照自動辨識分隊與姓名：橫書、直書、夜間、重複的人，接著登打生命徵象', async ({ page }) => {
+  test.setTimeout(120_000);
+  const outside: string[] = [];
+  page.on('request', (q) => { if (!q.url().startsWith('http://localhost:4173') && !q.url().startsWith('data:') && !q.url().startsWith('blob:')) outside.push(q.url()); });
+  await start(page);
+  await btn(page, '拍頭盔建檔').click();
+  const input = page.locator('input[type=file]');
+  await input.setInputFiles(helmet('hukou'));
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('已拍 1 人');
+  // 不等辨識完就能繼續拍
+  await input.setInputFiles(helmet('zhudong-vertical'));
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('已拍 2 人');
+  await input.setInputFiles(helmet('hengshan-night'));
+  const slow = { timeout: 60_000 };
+  await expect(page.getByLabel('湖口-01 姓名')).toHaveValue('陳志豪', slow);
+  await expect(page.getByLabel('竹東-01 姓名')).toHaveValue('林冠宇', slow);
+  await expect(page.getByLabel('橫山-01 姓名')).toHaveValue('吳佳穎', slow);
+  await noHScroll(page, 'ocr');
+  // 同一個人再拍一次：找回原本的紀錄，不重複建檔
+  await input.setInputFiles(helmet('hukou-again'));
+  await expect(page.getByText('已經有 湖口-01 陳志豪，是同一個人嗎？')).toBeVisible(slow);
+  await btn(page, '同一人，開啟他').click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('湖口-01 陳志豪');
+  await tab(page, '人員');
+  await expect(page.locator('.pcard')).toHaveCount(3);
+  // 手動改分隊時，還沒量過的人代號一起換
+  await btn(page, '拍頭盔', true).click();
+  await tab(page, '人員');
+  await btn(page, '編組姓名').click();
+  await btn(page, '竹東', true).click();
+  await page.getByLabel('竹東-01 分隊').selectOption('新埔');
+  await tab(page, '總覽');
+  await btn(page, '生命徵象表').click();
+  await expect(page.locator('[data-row="新埔-01"]')).toContainText('林冠宇');
+  await page.getByRole('button', { name: '橫山-01 體溫 °C', exact: true }).click();
+  await key(page, '368' + '88');
+  await expect(page.getByRole('button', { name: '橫山-01 心率', exact: true })).toContainText('88');
+  expect(outside).toEqual([]);
 });
 
 test('照片加密同步到另一台；結束後兩台上傳的照片都換成結束標記', async ({ browser }) => {

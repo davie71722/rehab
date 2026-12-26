@@ -13,9 +13,10 @@ const PATTERNS = [
   /第 ?\d ?輪/,
 ];
 
+// src/ocr 是影像處理參數，與臨床切點無關
 it('src 內除 config 外沒有寫死的切點', () => {
   const hits = files('src')
-    .filter((f) => /\.tsx?$/.test(f) && !f.includes('config'))
+    .filter((f) => /\.tsx?$/.test(f) && !f.includes('config') && !f.includes('ocr'))
     .flatMap((f) =>
       readFileSync(f, 'utf8').split('\n').flatMap((line, i) => {
         const code = line.replace(/\/\*.*?\*\/|\/\/.*$/g, '').replace(/^\s*\/?\*.*$/, '');

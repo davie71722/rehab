@@ -72,8 +72,8 @@ test('教官演練', async ({ page }) => {
   await tab(page, '人員');
   await btn(page, '編組姓名').click();
   await btn(page, '湖口', true).click();
-  await page.getByLabel('湖口-02', { exact: true }).fill('阿明');
-  await page.getByLabel('湖口-02', { exact: true }).press('Enter');
+  await page.getByLabel('湖口-02 姓名').fill('阿明');
+  await page.getByLabel('湖口-02 姓名').press('Enter');
   await noHScroll(page, 'roster');
   await tab(page, '人員');
   await page.getByLabel('搜尋代號或姓名').fill('阿明');

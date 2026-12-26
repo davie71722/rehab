@@ -12,6 +12,8 @@ import { INCIDENT_TYPES, type CoolingMethod, type IncidentType, type Status } fr
 import { heatLoad } from '../engine/heat';
 import { lineShareUrl, missingStaff, reportText, supplyInfos } from '../engine/logistics';
 import { placeFace, rehabPlace } from '../engine/site';
+import { OCR_MB, prepareOcr, useOcr } from '../ocr/client';
+import { IdentityFields } from './camera';
 import { JoinField } from './sync';
 import { AssessmentLine, Gone } from './assess';
 import { display, FIELD_LABEL, parse } from './form';
@@ -144,6 +146,7 @@ function PersonCard({ i }: { i: PersonInfo }) {
         <b className="num" style={{ fontSize: 24 }}>{t.value}</b> <span className="muted">{t.label}</span>
         <br />
         <span className="muted">{i.person.team ? `第 ${i.person.team} 組　` : ''}已完成 {i.completedRounds} 輪　{i.person.role}</span>
+        {i.person.unsure && <><br /><span className="tag">姓名請確認</span></>}
         {i.backfilled && <><br /><span className="tag">未經進場前評估</span></>}
         {i.person.hadEmergency && <><br /><HeatTag show /></>}
         {i.lowAir && <><br /><span className="tag">殘壓早響：優先評估</span></>}
@@ -575,7 +578,7 @@ export function Roster() {
   const { people, back } = useApp();
   const units = [...new Set(people.map((i) => i.person.unit))];
   const [unit, setUnit] = useState(units[0] ?? '');
-  const list = people.filter((i) => i.person.unit === unit).sort((a, b) => a.person.code.localeCompare(b.person.code, 'zh-Hant', { numeric: true }));
+  const list = people.filter((i) => i.person.unit === unit).sort((a, b) => Number(Boolean(b.person.unsure)) - Number(Boolean(a.person.unsure)) || a.person.code.localeCompare(b.person.code, 'zh-Hant', { numeric: true }));
   return (
     <div className="page">
       <Title onBack={back}>編組與姓名</Title>
@@ -588,21 +591,17 @@ export function Roster() {
 
 function RosterRow({ i }: { i: PersonInfo }) {
   const { run } = useApp();
-  const { id, code, team = 0 } = i.person;
-  const [name, setName] = useState(i.person.name ?? '');
-  const save = () => { if (name.trim() !== (i.person.name ?? '')) void run(() => act.setName(id, name)); };
+  const { id, code, team = 0, unsure } = i.person;
   return (
-    <form className="card stack" onSubmit={(e) => { e.preventDefault(); save(); }}>
-      <Face id={id} code={code} large />
-      <label className="field"><b>{code}</b>
-        <input value={name} maxLength={20} autoComplete="off" enterKeyHint="done" onChange={(e) => setName(e.target.value)} onBlur={save} />
-      </label>
+    <section className="card stack">
+      <div className="row"><Face id={id} code={code} large /><b style={{ fontSize: 21 }}>{code}</b>{unsure && <span className="tag">請確認</span>}</div>
+      <IdentityFields p={i.person} />
       <div className="row">
         <span className="grow">{team ? `第 ${team} 組` : '未編組'}</span>
         <button type="button" className="btn" aria-label={`${code} 組別減`} disabled={!team} onClick={() => run(() => act.setTeam(id, team - 1))}>−</button>
         <button type="button" className="btn" aria-label={`${code} 組別加`} onClick={() => run(() => act.setTeam(id, team + 1))}>＋</button>
       </div>
-    </form>
+    </section>
   );
 }
 
@@ -647,6 +646,7 @@ export function Settings() {
   const { snap, wake, go, run, confirm, people } = useApp();
   const persisted = useLiveQuery(async () => (await navigator.storage?.persisted?.()) ?? false);
   const { incident } = snap;
+  const ocr = useOcr();
   const wakeText = { on: '已保持開啟', off: '未啟用，點一下畫面會再試', unsupported: '此裝置不支援，請調整系統的螢幕鎖定時間' }[wake];
   return (
     <div className="page">
@@ -686,6 +686,11 @@ export function Settings() {
               <dt>連線</dt><dd>底圖把所看的位置送給國土測繪中心，搜尋地址送給 OpenStreetMap。人員資料只有開啟同步時才送出，且先加密。</dd>
               <dt>本機儲存</dt><dd>{persisted ? '已設為持久保存' : '瀏覽器未保證持久保存，建議安裝到主畫面'}</dd>
             </dl>
+            <div className="panel info stack">
+              <span><b>頭盔文字辨識：</b>{ocr.status === 'ready' ? '已可離線使用' : ocr.status === 'loading' ? `準備中 ${ocr.percent}%` : `第一次使用會下載約 ${OCR_MB} MB。請在有 Wi-Fi 時先下載，火場沒有網路也能用。`}</span>
+              {ocr.status !== 'ready' && <button type="button" className="btn" disabled={ocr.status === 'loading'} onClick={prepareOcr}>{ocr.status === 'failed' ? '下載失敗，再試一次' : '先下載文字辨識'}</button>}
+              <span>照片只在這台裝置上辨識，不會送到外面的辨識服務。</span>
+            </div>
             <button type="button" className="btn" onClick={() => { unlockAudio(); setTimeout(beep, 100); }}>測試警報聲與震動</button>
           </section>
         </div>

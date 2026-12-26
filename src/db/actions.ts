@@ -128,6 +128,65 @@ export const addByPhoto = (incidentId: string, input: { unit: string; role: stri
     return { code: p.code, id: p.id, events: [event] };
   });
 
+/** 還沒量過、也沒進過場：可以安全地改代號或合併 */
+const untouched = async (p: Person) =>
+  p.status === 'UNASSESSED' && !p.hadEmergency && !(await roundsOf(p.id)).length &&
+  !(await db.assessments.where('personId').equals(p.id).count());
+
+/** 改分隊。還沒量過的人連代號一起換，否則代號不動，避免現場叫錯人。 */
+export const setUnit = (personId: string, unit: string, now = Date.now()) =>
+  tx(async () => {
+    const p = await getPerson(personId);
+    if (p.unit === unit) return [];
+    const prefix = codePrefix(unit);
+    const code = (await untouched(p)) ? codeOf(prefix, await nextNumber(p.incidentId, prefix)) : p.code;
+    return [
+      await commit({ incidentId: p.incidentId, personId, at: now, action: `${p.code} 改為 ${unit}${code === p.code ? '' : ` ${code}`}` }, [
+        changed('persons', p, { unit, code, team: undefined }),
+      ]),
+    ];
+  });
+
+/** 沒有指定分隊、由照片辨識 */
+export const AUTO_UNIT = '未分隊';
+
+/** 套用頭盔辨識結果。使用者已手動改過的不覆蓋；回傳同分隊同姓名的既有人員，供確認是否重複。 */
+export const applyHelmet = (personId: string, h: { unit?: string; name?: string; unsure: boolean }, now = Date.now()) =>
+  tx(async () => {
+    const p = await db.persons.get(personId);
+    if (!p || p.name) return { events: [] };
+    const patch: Partial<Person> = { name: h.name, unsure: h.unsure || undefined };
+    if (p.unit === AUTO_UNIT && h.unit && (await untouched(p))) {
+      const prefix = codePrefix(h.unit);
+      Object.assign(patch, { unit: h.unit, code: codeOf(prefix, await nextNumber(p.incidentId, prefix)), team: undefined });
+    }
+    const next = { ...p, ...patch };
+    const events = [
+      await commit({ incidentId: p.incidentId, personId, at: now, action: `頭盔辨識：${next.code}${h.unsure ? '（待確認）' : ''}` }, [changed('persons', p, patch)]),
+    ];
+    const twin = h.name
+      ? (await db.persons.where('incidentId').equals(p.incidentId).toArray()).find((x) => x.id !== p.id && !x.mergedInto && x.name === h.name && x.unit === next.unit)
+      : undefined;
+    return { events, twin: twin?.id };
+  });
+
+export const confirmName = (personId: string, now = Date.now()) =>
+  tx(async () => {
+    const p = await getPerson(personId);
+    return [await commit({ incidentId: p.incidentId, personId, at: now, action: `${p.code} 姓名已確認` }, [changed('persons', p, { unsure: undefined })])];
+  });
+
+/** 重複拍到同一人：移除剛建立的這筆，保留原本的紀錄 */
+export const dropDuplicate = (personId: string, keepId: string, now = Date.now()) =>
+  tx(async () => {
+    const [p, keep] = [await getPerson(personId), await getPerson(keepId)];
+    if (!(await untouched(p))) throw new ActionError(`${p.code} 已有紀錄，不能合併`);
+    await commit({ incidentId: p.incidentId, personId: keepId, at: now, action: `${p.code} 與 ${keep.code} 為同一人，移除重複建檔` }, [
+      { table: 'persons', id: p.id, before: p },
+    ]);
+    await db.photos.delete(p.id);
+  });
+
 export const setPhoto = (personId: string, data: string, now = Date.now()) =>
   tx(async () => {
     const p = await getPerson(personId);
@@ -177,7 +236,7 @@ export const setName = (personId: string, name: string, now = Date.now()) =>
     const p = await getPerson(personId);
     return [
       await commit({ incidentId: p.incidentId, personId, at: now, action: '修改姓名' }, [
-        changed('persons', p, { name: name.trim() || undefined }),
+        changed('persons', p, { name: name.trim() || undefined, unsure: undefined }),
       ]),
     ];
   });
