@@ -45,11 +45,10 @@ export const usePhotos = (incidentId: string): Record<string, string> =>
   useLiveQuery(async () => Object.fromEntries((await db.photos.where({ incidentId }).toArray()).map((x) => [x.id, x.data])), [incidentId]) ?? {};
 
 export type View =
-  | { v: 'home' } | { v: 'people'; status?: string } | { v: 'log' } | { v: 'settings' }
-  | { v: 'site' } | { v: 'map' } | { v: 'mapImage' } | { v: 'supply' } | { v: 'demand' } | { v: 'sync' }
-  | { v: 'person'; id: string } | { v: 'assess'; id: string } | { v: 'recheck'; id: string }
-  | { v: 'screen'; first?: string } | { v: 'arrive' } | { v: 'dispatch' } | { v: 'add' }
-  | { v: 'env' } | { v: 'assessFlow' } | { v: 'roster' } | { v: 'report' } | { v: 'camera'; id?: string } | { v: 'grid' } | { v: 'observe'; id: string } | { v: 'correct'; id: string } | { v: 'incident' };
+  | { v: 'event' } | { v: 'home' } | { v: 'people'; status?: string } | { v: 'site' } | { v: 'supply' } | { v: 'report' }
+  | { v: 'check'; id?: string; queue?: boolean } | { v: 'dispatch' } | { v: 'arrive' } | { v: 'screen'; first?: string }
+  | { v: 'person'; id: string } | { v: 'recheck'; id: string } | { v: 'observe'; id: string } | { v: 'correct'; id: string } | { v: 'rephoto'; id: string }
+  | { v: 'add' } | { v: 'roster' } | { v: 'grid' } | { v: 'env' } | { v: 'mapImage' } | { v: 'demand' } | { v: 'sync' } | { v: 'log' };
 
 /** 畫面切換放在 history.state，網址不帶任何人員資料（§2） */
 export function useNav() {

@@ -1,23 +1,26 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PROTOCOL as P } from '../config/protocol';
-import { collapse, createIncident, expireReady, updateIncident, type IncidentInput } from '../db/actions';
+import { collapse, createIncident, expireReady } from '../db/actions';
 import { ActionError, undo } from '../db/commit';
 import { buildAlerts } from '../engine/alerts';
 import { buildPeople } from '../engine/people';
 import { logisticsAlerts } from '../engine/logistics';
-import { clock, elapsed, hhmm } from '../engine/time';
+import { clock, elapsed } from '../engine/time';
 import type { Snapshot } from '../engine/types';
-import { AssessFlow, AssessPage, CorrectPage, ObservePage, RecheckPage, ScreenFlow } from './assess';
+import { CorrectPage, ObservePage, RecheckPage, ScreenFlow } from './assess';
+import { Watermark } from './consent';
 import { Ctx, type AppCtx, type ConfirmOptions } from './context';
 import { EmergencyView } from './emergency';
-import { unlockAudio, useAlarm, useNav, useNow, usePhotos, useSnapshot, useWakeLock, type View } from './hooks';
-import { JOIN_HASH, joinSync, keepEnded, parseInvite, purgeIncident, resumeSync, useSync, type Invite } from '../sync/client';
-import { StaleBanner, syncLabel, SyncPage } from './sync';
-import { DemandPage, SupplyPage } from './supplies';
-import { CameraPage } from './camera';
+import { EventPage } from './event';
+import { CheckPage, GatePage, RephotoPage } from './gate';
 import { VitalsGrid } from './grid';
+import { Header } from './header';
+import { unlockAudio, useAlarm, useNav, useNow, usePhotos, useSnapshot, useWakeLock, type View } from './hooks';
+import { AddPeople, Arrive, defaultIncidentName, Dispatch, EnvPage, Log, muteLabel, People, PersonPage, Report, Roster } from './screens';
 import { MapImagePage, SitePage } from './station';
-import { AddPeople, Arrive, defaultIncidentName, Dispatch, EnvPage, Home, IncidentForm, Log, muteLabel, People, PersonPage, Report, Roster, Settings } from './screens';
+import { DemandPage, SupplyPage } from './supplies';
+import { StaleBanner, SyncPage } from './sync';
+import { JOIN_HASH, joinSync, keepEnded, parseInvite, purgeIncident, resumeSync, useSync, type Invite } from '../sync/client';
 
 interface Toast { text: string; undo?: string[]; until: number }
 
@@ -26,18 +29,19 @@ const EMPTY: Snapshot = {
   persons: [], rounds: [], assessments: [], coolings: [], emergencies: [], envs: [], moves: [], counts: [], orders: [],
 };
 
-const TABS: { view: View; label: string }[] = [
-  { view: { v: 'home' }, label: '總覽' },
-  { view: { v: 'people' }, label: '人員' },
-  { view: { v: 'site' }, label: '站點' },
-  { view: { v: 'supply' }, label: '物資' },
-  { view: { v: 'settings' }, label: '更多' },
+const TABS: { view: View; icon: string; label: string }[] = [
+  { view: { v: 'event' }, icon: '⚑', label: '事件' },
+  { view: { v: 'home' }, icon: '＋', label: '進場' },
+  { view: { v: 'people' }, icon: '🚒', label: '進度' },
+  { view: { v: 'site' }, icon: '📍', label: '站點物資' },
+  { view: { v: 'report' }, icon: '📋', label: '回報' },
 ];
 /** 子頁面所屬的分頁 */
-const PARENT: Partial<Record<View['v'], View['v']>> = { map: 'site', mapImage: 'site', demand: 'supply', log: 'settings', incident: 'settings', sync: 'settings' };
-
-/** 地圖元件較大，用到才載入（離線時由快取提供） */
-const MapPage = lazy(() => import('./map').then((m) => ({ default: m.MapPage })));
+const PARENT: Partial<Record<View['v'], View['v']>> = {
+  check: 'home', dispatch: 'home', add: 'home', grid: 'home', roster: 'home', env: 'home',
+  arrive: 'people', screen: 'people', person: 'people', recheck: 'people', observe: 'people', correct: 'people', rephoto: 'people',
+  supply: 'site', demand: 'site', mapImage: 'site', sync: 'report', log: 'report',
+};
 
 export function App() {
   const now = useNow();
@@ -119,7 +123,7 @@ export function App() {
     return () => document.removeEventListener('pointerdown', unlockAudio);
   }, []);
   useEffect(() => { main.current?.scrollTo(0, 0); }, [view]);
-  // 可派逾時：畫面已依時間推導，這裡把退回寫進紀錄
+  // 可入室逾時：畫面已依時間推導，這裡把退回寫進紀錄
   const expired = snap.persons.some((p) => p.status === 'READY' && people.find((i) => i.person.id === p.id)?.status === 'UNASSESSED');
   useEffect(() => { if (expired && sync.role !== 'view') void expireReady(snap.incident.id); }, [expired, snap.incident.id, sync.role]);
 
@@ -143,41 +147,32 @@ export function App() {
     <button type="button" className="btn block" onClick={alarm.silence}>警報靜音 {P.ui.muteMin} 分鐘</button>
   ) : alarm.muted ? <p className="muted">{muteLabel(alarm.muteLeftMs)}</p> : null;
 
-  const saveIncident = async (v: IncidentInput) => {
-    if (data) await run(() => updateIncident(snap.incident.id, v));
-    else await run(() => createIncident(v));
-    go({ v: 'home' }, true);
-  };
-
   const page = () => {
-    if (!data) return <IncidentForm onSubmit={saveIncident} />;
+    if (!data) return <EventPage key="new" />;
     switch (view.v) {
-      case 'home': return <Home alerts={alerts} alarm={alarmBar} />;
-      case 'people': return <People status={view.status} />;
-      case 'log': return <Log />;
-      case 'settings': return <Settings />;
+      case 'event': return <EventPage key={snap.incident.id} />;
+      case 'home': return <GatePage alerts={alerts} alarm={alarmBar} />;
+      case 'check': return <CheckPage key={view.id ?? (view.queue ? 'queue' : 'new')} id={view.id} queue={view.queue} />;
+      case 'dispatch': return <Dispatch />;
+      case 'people': return <People status={view.status} alerts={alerts} alarm={alarmBar} />;
+      case 'arrive': return <Arrive />;
+      case 'screen': return <ScreenFlow first={view.first} />;
       case 'person': return <PersonPage key={view.id} id={view.id} />;
-      case 'assess': return <AssessPage key={view.id} id={view.id} />;
       case 'recheck': return <RecheckPage key={view.id} id={view.id} />;
       case 'correct': return <CorrectPage key={view.id} id={view.id} />;
-      case 'screen': return <ScreenFlow first={view.first} />;
-      case 'arrive': return <Arrive />;
-      case 'dispatch': return <Dispatch />;
-      case 'add': return <AddPeople />;
       case 'observe': return <ObservePage key={view.id} id={view.id} />;
+      case 'rephoto': return <RephotoPage key={view.id} id={view.id} />;
+      case 'add': return <AddPeople />;
+      case 'roster': return <Roster />;
+      case 'grid': return <VitalsGrid />;
+      case 'env': return <EnvPage />;
       case 'site': return <SitePage />;
-      case 'map': return <Suspense fallback={<p>地圖載入中</p>}><MapPage /></Suspense>;
       case 'mapImage': return <MapImagePage />;
       case 'supply': return <SupplyPage />;
       case 'demand': return <DemandPage />;
-      case 'sync': return <SyncPage />;
-      case 'assessFlow': return <AssessFlow />;
-      case 'camera': return <CameraPage key={view.id ?? 'new'} id={view.id} />;
-      case 'grid': return <VitalsGrid />;
-      case 'roster': return <Roster />;
       case 'report': return <Report />;
-      case 'env': return <EnvPage />;
-      case 'incident': return <IncidentForm initial={snap.incident} onSubmit={saveIncident} onBack={back} />;
+      case 'sync': return <SyncPage />;
+      case 'log': return <Log />;
     }
   };
 
@@ -185,19 +180,18 @@ export function App() {
   return (
     <Ctx.Provider value={ctx}>
       <div className="app">
-        {!P.approved && <div className="draft" role="note">草案：未經核定，僅供演練</div>}
-        <header className="top">
-          <div className="who"><b>{data ? snap.incident.name : '竹縣 Rehab 指揮官小幫手'}</b><span>{hhmm(now)}{sync.on && `　${syncLabel(sync, now)}`}</span></div>
-          <button type="button" className="btn danger" onClick={onCollapse}>有人倒下</button>
-        </header>
+        <Header onCollapse={onCollapse} />
         <StaleBanner now={now} />
-        {active.length > 0 && !shown && view.v !== 'home' && (
+        {active.length > 0 && !shown && !['home', 'people'].includes(view.v) && (
           <button type="button" className="alert crit bar-em num" onClick={() => setEmPerson(active[0]!.personId)}>
             熱急症進行中 {active.length} 人，{clock(elapsed(active[0]!.startedAt, now))}，點這裡開啟
           </button>
         )}
         <div className="stage">
-          <main className="main" ref={main} inert={Boolean(shown)}>{page()}</main>
+          <main className="main" ref={main} inert={Boolean(shown)}>
+            {!P.approved && <p className="trial-bar" role="note">草案，未經核定｜判定僅供參考，以指揮體系與醫療指導為準</p>}
+            {page()}
+          </main>
           {shown && (
             <div className="overlay" role="region" aria-label="熱急症流程">
               <EmergencyView
@@ -218,12 +212,13 @@ export function App() {
           </div>
         )}
         {data && !shown && (
-          <nav className="tabs" aria-label="主選單">
+          <nav className="tabbar" aria-label="主選單">
             {TABS.map((t) => (
-              <button key={t.label} type="button" aria-current={(PARENT[view.v] ?? view.v) === t.view.v ? 'page' : undefined} onClick={() => go(t.view)}>{t.label}</button>
+              <button key={t.label} type="button" aria-current={(PARENT[view.v] ?? view.v) === t.view.v ? 'page' : undefined} onClick={() => go(t.view)}><span className="ic" aria-hidden>{t.icon}</span>{t.label}</button>
             ))}
           </nav>
         )}
+        {data && <Watermark caseName={snap.incident.name} drill={Boolean(snap.incident.drill)} />}
         {dialog && (
           <div className="modal">
             <div className="card" role="alertdialog" aria-modal="true" aria-labelledby="dlg">

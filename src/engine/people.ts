@@ -141,7 +141,7 @@ export const assessQueue = (people: readonly PersonInfo[]) => [
 ];
 
 export interface Team { key: string; unit: string; no: number; members: PersonInfo[]; ready: boolean }
-/** 小組：全員可派才算可整組派入。已停止出勤者不計。 */
+/** 小組：全員可入室才算可整組入室。已停止出勤者不計。 */
 export function teamsOf(people: readonly PersonInfo[]): Team[] {
   const map = new Map<string, Team>();
   for (const i of people) {
@@ -159,7 +159,7 @@ export function teamsOf(people: readonly PersonInfo[]): Team[] {
 
 export const canDispatch = (i: PersonInfo) => i.status === 'READY' && !isLocked(i.person);
 
-/** 可派名單：輪次少 → 累積作業時間短 → 休息時間長（§4.3） */
+/** 可入室名單：輪次少 → 累積作業時間短 → 休息時間長（§4.3） */
 export function dispatchList(people: readonly PersonInfo[], now: number): PersonInfo[] {
   const rest = (i: PersonInfo) => elapsed(i.person.restStartedAt ?? i.person.arrivedSceneAt, now);
   return people

@@ -1,18 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PROTOCOL as P } from '../config/protocol';
 import { undo } from '../db/commit';
-import { correctAssessment, refer, submitAssessment, type AssessedResult } from '../db/actions';
-import { assess, isLocked, priorOf, type AssessOutcome } from '../engine/assess';
-import { assessQueue, byUrgency, effectiveAssessments, prevHrOf, type PersonInfo } from '../engine/people';
+import { correctAssessment, submitAssessment, type AssessedResult } from '../db/actions';
+import { applyDecision, assess, isLocked, type AssessOutcome } from '../engine/assess';
+import { readMonitor } from '../ocr/client';
+import { byUrgency, effectiveAssessments, prevHrOf, type PersonInfo } from '../engine/people';
 import { mentalText } from '../engine/emergency';
 import { restRounds } from '../engine/release';
-import { bpLowerPending, COOL_DOWN_TIP, hydrationText, STATUS_LABEL } from '../engine/text';
+import { bpLowerPending, hydrationText, STATUS_LABEL } from '../engine/text';
 import { hhmm } from '../engine/time';
 import { EXIT_EVENTS, HEAT_SYMPTOMS, LOW_AIR, MEDICAL_SYMPTOMS, MENTAL_SIGNS, redReasons, screen } from '../engine/triage';
-import type { Assessment, TempMethod, Vitals } from '../engine/types';
+import { TEMP_METHODS, type Assessment, type TempMethod, type Vitals } from '../engine/types';
 import { useApp } from './context';
 import { display, FIELD_LABEL, isFull, lastMethod, maxDigits, parse, rememberMethod, toDigits, type Digits, type VitalField } from './form';
-import { envText, Face, HeatTag, Keypad, MethodPicker, Readout, StatusChip, SymptomPicker, Title } from './parts';
+import { getDraft, setDraft } from './drafts';
+import { Finder } from './finder';
+import { Face, Keypad, MethodPicker, Readout, StatusChip, SymptomPicker, Title } from './parts';
+import type { Shot } from './photo';
 
 export const EAR_NOTE = '耳溫只能抓出高的人，不能排除熱中暑。意識異常時，體溫正常也走紅色流程。';
 
@@ -146,7 +150,7 @@ export function ScreenFlow({ first }: { first?: string }) {
         <div className="card stack">
           <h2>{queue.length ? `還有 ${queue.length} 人略過未篩檢` : '目前沒有待篩檢的人'}</h2>
           {queue.length > 0 && <button type="button" className="btn primary" onClick={() => setSkipped([])}>繼續篩檢</button>}
-          <button type="button" className="btn" onClick={() => go({ v: 'home' })}>回總覽</button>
+          <button type="button" className="btn" onClick={() => go({ v: 'home' })}>回進場名單</button>
         </div>
       </div>
     );
@@ -213,7 +217,7 @@ export const Gone = () => {
   return (
     <div className="page">
       <p>此人員的狀態已改變。</p>
-      <button type="button" className="btn" onClick={() => go({ v: 'home' }, true)}>回總覽</button>
+      <button type="button" className="btn" onClick={() => go({ v: 'home' }, true)}>回進場名單</button>
     </div>
   );
 };
@@ -223,20 +227,34 @@ export const FULL: FormSpec = { numbers: ['temp', 'hr', 'sbp', 'dbp', 'spo2', 'r
 export const OBSERVE: FormSpec = { numbers: ['temp', 'hr', 'sbp', 'dbp', 'spo2', 'rr', 'spco'], symptoms: false, hydrated: false, medic: false };
 const QUICK: FormSpec = { numbers: ['temp'], symptoms: 'plain', hydrated: false, medic: false };
 
-/** 可自由順序填寫的評估表 */
-export function VitalsForm({ spec, initial = {}, method: startMethod, footer }: {
+/** 可自由順序填寫的量測表。照片讀到的數值自動填入，每一格都能自己改。 */
+export function VitalsForm({ spec, initial = {}, method: startMethod, camera, draftId, footer }: {
   spec: FormSpec;
   initial?: Vitals;
   method?: TempMethod;
-  footer: (v: Vitals, invalid: VitalField[]) => React.ReactNode;
+  /** open：一進來就開相機；button：需要時再開 */
+  camera?: 'open' | 'button';
+  /** 填到一半離開時，以人員 id 保留 */
+  draftId?: string;
+  footer: (v: Vitals, invalid: VitalField[], unseen: VitalField[]) => React.ReactNode;
 }) {
-  const [mental, setMental] = useState(initial.mentalNormal);
-  const [digits, setDigits] = useState<Digits>(() => toDigits(initial));
-  const [method, setMethod] = useState<TempMethod | undefined>(initial.tempMethod ?? startMethod);
-  const [symptoms, setSymptoms] = useState(initial.symptoms);
-  const [hydrated, setHydrated] = useState(initial.hydrated);
-  const [medicOk, setMedicOk] = useState(initial.medicOk);
+  const [kept] = useState(() => (draftId ? getDraft(draftId) : undefined));
+  const [mental, setMental] = useState(kept?.mental ?? initial.mentalNormal);
+  const [digits, setDigits] = useState<Digits>(() => kept?.digits ?? toDigits(initial));
+  const [method, setMethod] = useState<TempMethod | undefined>(kept?.method ?? initial.tempMethod ?? startMethod);
+  const [symptoms, setSymptoms] = useState(kept?.symptoms ?? initial.symptoms);
+  const [picking, setPicking] = useState(Boolean(symptoms?.length));
+  const [hydrated, setHydrated] = useState(kept?.hydrated ?? initial.hydrated);
+  const [medicOk, setMedicOk] = useState(kept?.medicOk ?? initial.medicOk);
   const [active, setActive] = useState<VitalField | undefined>();
+  const [finder, setFinder] = useState(camera === 'open' && !Object.values(digits).some(Boolean));
+  const [reading, setReading] = useState(false);
+  const [shot, setShot] = useState<{ thumb: string; got: VitalField[] }>();
+  const [unseen, setUnseen] = useState<VitalField[]>(kept?.unseen ?? []);
+
+  useEffect(() => {
+    if (draftId && (mental !== undefined || symptoms || Object.values(digits).some(Boolean))) setDraft(draftId, { mental, digits, method, symptoms, hydrated, medicOk, unseen });
+  }, [draftId, mental, digits, method, symptoms, hydrated, medicOk, unseen]);
 
   const vitals: Vitals = { mentalNormal: mental };
   for (const f of spec.numbers) vitals[f] = parse(f, digits[f], P);
@@ -248,12 +266,15 @@ export function VitalsForm({ spec, initial = {}, method: startMethod, footer }: 
   // 剛點開已有數值的格子時，第一個數字直接取代舊值
   const fresh = useRef(false);
   const rest = useRef<HTMLDivElement>(null);
-  const activate = (f?: VitalField) => { setActive(f); fresh.current = true; };
+  const activate = (f?: VitalField) => { setActive(f); fresh.current = true; setUnseen((u) => u.filter((x) => x !== f)); };
   // 鍵盤出現時捲進畫面，不必自己找
   const pad = useRef<HTMLDivElement>(null);
   const padOpen = active !== undefined;
   useEffect(() => { if (padOpen) pad.current?.scrollIntoView({ block: 'end' }); }, [padOpen]);
-  const finish = () => { setActive(undefined); setTimeout(() => rest.current?.scrollIntoView({ block: 'start' }), 0); };
+  // 數字填完，同一次更新就捲到下一段，避免使用者按下時畫面還在移動
+  const [finished, setFinished] = useState(0);
+  useLayoutEffect(() => { if (finished) rest.current?.scrollIntoView({ block: 'start' }); }, [finished]);
+  const finish = () => { setActive(undefined); setFinished((n) => n + 1); };
   const next = () => {
     const f = spec.numbers[spec.numbers.indexOf(active!) + 1];
     if (f) activate(f);
@@ -269,76 +290,107 @@ export function VitalsForm({ spec, initial = {}, method: startMethod, footer }: 
     if (!following || following === 'spco') finish();
     else activate(following);
   };
+  const read = async (s: Shot) => {
+    setFinder(false);
+    setActive(undefined);
+    setReading(true);
+    const r = await readMonitor(s.pixels);
+    const values = toDigits(r?.values ?? {});
+    const got = spec.numbers.filter((f) => values[f] !== undefined);
+    setDigits((d) => ({ ...d, ...Object.fromEntries(got.map((f) => [f, values[f]])) }));
+    setUnseen((u) => [...u.filter((f) => !got.includes(f)), ...got.filter((f) => f !== 'spco' && r!.unsure.includes(f))]);
+    setShot({ thumb: s.thumb, got });
+    setReading(false);
+  };
+  const allFine = mental === true && symptoms?.length === 0 && (!spec.hydrated || hydrated === true);
+  const pair = (label: string, value: boolean | undefined, yes: string, no: string, set: (b: boolean) => void) => (
+    <div className="setrow" role="group" aria-label={label}>
+      <span>{label}</span>
+      <div className="seg">
+        <button type="button" className="btn sm" aria-pressed={value === true} onClick={() => set(true)}>{yes}</button>
+        <button type="button" className={`btn sm ${value === false ? 'danger' : ''}`} aria-pressed={value === false} onClick={() => set(false)}>{no}</button>
+      </div>
+    </div>
+  );
 
   return (
     <>
-      <section className="card stack">
-        <h2>意識、步態</h2>
-        <div className="grid2">
-          <button type="button" className="btn quiet" aria-pressed={mental === true} onClick={() => { setMental(true); if (!digits.temp) activate('temp'); }}>正常</button>
-          <button type="button" className={`btn ${mental === false ? 'danger' : 'quiet'}`} onClick={() => setMental(false)}>異常</button>
+      {finder && <Finder label="拍監視器" hint="整個螢幕放進框內，盡量正面、不反光" onShot={read} />}
+      {camera && finder && <button type="button" className="btn block" onClick={() => { setFinder(false); activate(spec.numbers.find((f) => !digits[f]) ?? 'temp'); }}>⌨ 自己打數字</button>}
+      {camera && !finder && !shot && <button type="button" className="btn block" disabled={reading} onClick={() => setFinder(true)}>📷 拍監視器自動填入</button>}
+      {reading && <div className="panel info" role="status">讀取數字中</div>}
+      {shot && !reading && !finder && (
+        <div className="shotline" role="status" data-testid="shot">
+          <img src={shot.thumb} alt="剛拍的儀器畫面" />
+          <span>{shot.got.length
+            ? <span><b>讀到 {shot.got.length} 項</b>，請和照片核對，錯的點一下就能改</span>
+            : <b>沒有讀到數字。靠近一點再拍，或點格子自己打</b>}
+            <button type="button" className="btn sm" onClick={() => setFinder(true)}>📷 再拍一張</button></span>
         </div>
-      </section>
+      )}
       <section className="card stack">
-        <h2>量測</h2>
-        <MethodPicker value={method} onChange={setMethod} />
-        <div className="grid3">
+        <div className="tiles">
           {spec.numbers.map((f) => (
             <button
-              key={f} type="button" className={`tile ${invalid.includes(f) && active !== f ? 'bad' : ''}`} aria-pressed={active === f}
+              key={f} type="button" className={`tile ${(invalid.includes(f) && active !== f) || unseen.includes(f) ? 'bad' : ''}`} aria-pressed={active === f}
+              aria-label={`${FIELD_LABEL[f]} ${display(f, digits[f])}`}
               onClick={() => activate(active === f ? undefined : f)}
             >
               {FIELD_LABEL[f]}
               <b>{display(f, digits[f])}</b>
-              {invalid.includes(f) && active !== f && <span>請確認</span>}
+              {invalid.includes(f) && active !== f ? <span>請確認</span> : unseen.includes(f) ? <span>請核對</span> : null}
             </button>
           ))}
+          <label className="tile method">量測方式
+            <select value={method ?? ''} aria-label="量測方式" onChange={(e) => setMethod(e.target.value as TempMethod)}>
+              {!method && <option value="">選擇</option>}
+              {TEMP_METHODS.map((m) => <option key={m}>{m}</option>)}
+            </select>
+          </label>
         </div>
         {active && (
           <div ref={pad} className="pad">
-          <b className="num">{FIELD_LABEL[active]}　{display(active, digits[active])}</b>
-          <Keypad
-            value={digits[active] ?? ''}
-            replace={fresh.current}
-            onChange={(v) => type(active, v)}
-            onNext={next}
-            onPrev={() => activate(spec.numbers[spec.numbers.indexOf(active) - 1] ?? active)}
-            nextLabel={active === spec.numbers.at(-1) ? '完成' : '下一項'}
-          />
+            <b className="num">{FIELD_LABEL[active]}　{display(active, digits[active])}</b>
+            <Keypad
+              value={digits[active] ?? ''}
+              replace={fresh.current}
+              onChange={(v) => type(active, v)}
+              onNext={next}
+              onPrev={() => activate(spec.numbers[spec.numbers.indexOf(active) - 1] ?? active)}
+              nextLabel={active === spec.numbers.at(-1) ? '完成' : '下一項'}
+            />
           </div>
         )}
       </section>
       <div ref={rest} />
-      {spec.symptoms && (
-        <section className="card stack">
-          <h2>症狀</h2>
-          <button type="button" className="btn quiet block" aria-pressed={symptoms?.length === 0} onClick={() => setSymptoms([])}>無症狀</button>
-          <SymptomPicker
-            groups={symptomGroups(spec.symptoms === 'exit')} value={symptoms ?? []}
-            onChange={(v) => setSymptoms(v.length ? v : undefined)}
-          />
-        </section>
-      )}
-      {spec.hydrated && (
-        <section className="card stack">
-          <h2>補水</h2>
-          {spec.medic && <p>{hydrationText(P)}</p>}
-          <div className="grid2">
-            <button type="button" className="btn quiet" aria-pressed={hydrated === true} onClick={() => setHydrated(true)}>已補水</button>
-            <button type="button" className="btn quiet" aria-pressed={hydrated === false} onClick={() => setHydrated(false)}>未補水</button>
+      <section className="card stack">
+        {spec.symptoms && (
+          <button type="button" className={`btn block ${allFine ? 'go' : ''}`} aria-pressed={allFine} onClick={() => { setMental(true); setSymptoms([]); setPicking(false); if (spec.hydrated) setHydrated(true); }}>
+            ✔ 都正常：意識步態、無症狀{spec.hydrated && '、已補水'}
+          </button>
+        )}
+        {pair('意識、步態', mental, '正常', '異常', setMental)}
+        {spec.symptoms && (
+          <div className="setrow" role="group" aria-label="症狀">
+            <span>症狀</span>
+            <div className="seg">
+              <button type="button" className="btn sm" aria-pressed={symptoms?.length === 0} onClick={() => { setSymptoms([]); setPicking(false); }}>無症狀</button>
+              <button type="button" className={`btn sm ${symptoms?.length ? 'danger' : ''}`} aria-expanded={picking} onClick={() => setPicking(!picking)}>{symptoms?.length ? `有 ${symptoms.length} 項` : '有症狀'}</button>
+            </div>
           </div>
-        </section>
-      )}
-      {spec.medic && (
-        <section className="card stack">
-          <h2>救護人員評估：體能已恢復，可執行任務？</h2>
-          <div className="grid2">
-            <button type="button" className="btn quiet" aria-pressed={medicOk === true} onClick={() => setMedicOk(true)}>已確認恢復</button>
-            <button type="button" className="btn quiet" aria-pressed={medicOk === false} onClick={() => setMedicOk(false)}>尚未恢復</button>
-          </div>
-        </section>
-      )}
-      {footer(vitals, invalid)}
+        )}
+        {spec.symptoms && picking && (
+          <SymptomPicker groups={symptomGroups(spec.symptoms === 'exit')} value={symptoms ?? []} onChange={(v) => setSymptoms(v.length ? v : undefined)} />
+        )}
+        {spec.hydrated && pair('補水', hydrated, '已補水', '未補水', setHydrated)}
+        {spec.medic && (
+          <>
+            <p className="muted">{hydrationText(P)}</p>
+            {pair('救護人員確認體能', medicOk, '已確認恢復', '尚未恢復', setMedicOk)}
+          </>
+        )}
+      </section>
+      {footer(vitals, invalid, unseen)}
     </>
   );
 }
@@ -349,6 +401,7 @@ export function ObserveForm({ personId, onSaved }: { personId: string; onSaved: 
   return (
     <VitalsForm
       spec={OBSERVE}
+      camera="button"
       footer={(v) => {
         const need = [v.mentalNormal === undefined && '意識', v.temp !== undefined && !v.tempMethod && '量測方式'].filter(Boolean);
         return (
@@ -384,13 +437,13 @@ export function ObservePage({ id }: { id: string }) {
   );
 }
 
-function ReleaseItems({ outcome }: { outcome: AssessOutcome }) {
+export function ReleaseItems({ outcome }: { outcome: AssessOutcome }) {
   if (!outcome.release) return null;
   const mark = { pass: '✓', fail: '✕', missing: '？', exempt: '—' } as const;
   const word = { pass: '符合', fail: '不符合', missing: '未填', exempt: '免計' } as const;
   return (
-    <section className="card">
-      <h2>放行條件</h2>
+    <details className="card">
+      <summary>判定條件</summary>
       <ul className="items">
         {outcome.release.items.map((i) => (
           <li key={i.key}>
@@ -404,7 +457,7 @@ function ReleaseItems({ outcome }: { outcome: AssessOutcome }) {
       </ul>
       <p className="muted">一氧化碳中毒時，SpO₂ 可能假性正常。{EAR_NOTE}</p>
       {bpLowerPending(P).length > 0 && <p><b>{bpLowerPending(P).join('、')}下限尚未訂定，過低時 App 不會攔下，請由救護人員判斷。</b></p>}
-    </section>
+    </details>
   );
 }
 
@@ -413,7 +466,7 @@ function SubmitBar({ outcome, onSubmit, verb = '' }: { outcome: AssessOutcome; o
   const missing = outcome.release ? outcome.release.missing.map((i) => i.label) : outcome.reasons.map((r) => r.replace('缺少', ''));
   const text: Record<AssessOutcome['result'], string> = {
     RED: '啟動紅色流程',
-    PASS: '指揮官確認：列入可派',
+    PASS: '✓ 可入室',
     FAIL: outcome.toStatus === 'MEDICAL' ? '記錄不符合，轉醫療評估' : `記錄不符合，${hhmm(outcome.patch.recheckAt ?? 0)} 重測`,
     INCOMPLETE: missing.length > 3 ? `尚缺 ${missing.length} 項` : `尚缺：${missing.join('、')}`,
     MEDICAL: outcome.forced ? '強制轉醫療評估' : RESULT_LINE.MEDICAL!, ORANGE: outcome.forced ? '強制轉主動降溫' : RESULT_LINE.ORANGE!, GREEN: RESULT_LINE.GREEN!, RECORDED: '儲存紀錄',
@@ -429,132 +482,6 @@ function SubmitBar({ outcome, onSubmit, verb = '' }: { outcome: AssessOutcome; o
         type="button" className={`btn block ${outcome.result === 'RED' ? 'danger' : 'primary'}`}
         disabled={outcome.result === 'INCOMPLETE'} onClick={onSubmit}
       >{verb}{text[outcome.result]}</button>
-    </div>
-  );
-}
-
-interface Flow { left: number; next: (line: string, events: string[]) => void; skip: () => void; last?: React.ReactNode }
-
-/** 連續評估：一位完成自動跳下一位 */
-export function AssessFlow() {
-  const { people, go, run, now } = useApp();
-  const [done, setDone] = useState<string[]>([]);
-  const [currentId, setCurrentId] = useState<string>();
-  const [last, setLast] = useState<{ id: string; line: string; events: string[]; at: number }>();
-  const queue = assessQueue(people).filter((i) => !done.includes(i.person.id));
-  const id = currentId ?? queue[0]?.person.id;
-  useEffect(() => { if (id && id !== currentId) setCurrentId(id); }, [id, currentId]);
-  const lastLine = last && (
-    <div className="panel info" role="status">
-      <b>上一位 {last.line}</b>
-      {last.events.length > 0 && now < last.at + P.ui.undoSec * 1000 && (
-        <button
-          type="button" className="btn"
-          onClick={async () => {
-            if (await run(() => undo(last.events), '已復原，請重新評估')) return;
-            setDone(done.filter((x) => x !== last.id));
-            setCurrentId(last.id);
-            setLast(undefined);
-          }}
-        >復原上一位</button>
-      )}
-    </div>
-  );
-  if (!id) {
-    return (
-      <div className="page">
-        <Title onBack={() => go({ v: 'home' })}>連續評估</Title>
-        {lastLine}
-        <div className="card stack">
-          <h2>{done.length ? '名單已評估完' : '目前沒有需要評估的人'}</h2>
-          <button type="button" className="btn primary" onClick={() => go({ v: 'home' })}>回總覽</button>
-        </div>
-      </div>
-    );
-  }
-  const advance = () => { setDone([...done, id]); setCurrentId(undefined); document.querySelector('.main')?.scrollTo(0, 0); };
-  return (
-    <AssessPage
-      key={id} id={id}
-      flow={{
-        left: queue.length, last: lastLine, skip: advance,
-        next: (line, events) => { setLast({ id, line, events, at: Date.now() }); advance(); },
-      }}
-    />
-  );
-}
-
-/** 進場前評估／放行評估（§4.2） */
-export function AssessPage({ id, flow }: { id: string; flow?: Flow }) {
-  const { people, snap, now, back, run, notify, openEmergency } = useApp();
-  /** 單人評估回上一頁；連續評估跳下一位 */
-  const done = (line: string, events: string[] = []) => {
-    if (flow) flow.next(line, events);
-    else { back(); if (line) notify(line, events.length ? events : undefined); }
-  };
-  const info = people.find((i) => i.person.id === id);
-  const env = snap.envs.at(-1);
-  const [failed, setFailed] = useState<AssessOutcome>();
-  if (failed && info) {
-    const to = failed.referral;
-    return (
-      <div className="page">
-        <Title onBack={flow ? undefined : back}>{info.person.code} 不符合放行條件</Title>
-        <div className="panel warn stack">
-          {failed.reasons.map((r) => <b key={r}>{r}</b>)}
-        </div>
-        <p>{failed.toStatus === 'MEDICAL' ? '已轉醫療評估，請救護人員評估。' : `下次重測：${hhmm(failed.patch.recheckAt ?? now)}。${COOL_DOWN_TIP}`}</p>
-        {to && failed.toStatus !== 'MEDICAL' && (
-          <div className="card stack">
-            <p>這些情形在出場快篩屬於「{STATUS_LABEL[to]}」。要現在轉送嗎？</p>
-            <button type="button" className="btn primary" onClick={async () => { if (await run(() => refer(id, to), flow ? undefined : `${info.person.code} 轉${STATUS_LABEL[to]}`)) done(flow ? `${info.person.code}：轉${STATUS_LABEL[to]}` : ''); }}>
-              轉{STATUS_LABEL[to]}
-            </button>
-          </div>
-        )}
-        <button type="button" className="btn" onClick={() => done(flow ? `${info.person.code}：不符合放行條件` : '')}>{to && failed.toStatus !== 'MEDICAL' ? '先不轉' : flow ? '下一位' : '完成'}</button>
-      </div>
-    );
-  }
-  if (!info || !['UNASSESSED', 'READY', 'RESTING'].includes(info.status)) return <Gone />;
-  const kind = restRounds(info.completedRounds, info.person.restStartedAt) > 0 ? 'RELEASE' : 'ENTRY';
-  const person = { ...info.person, status: info.status };
-  const prevHr = prevHrOf(snap.assessments, id, now);
-  return (
-    <div className="page">
-      {flow?.last}
-      {flow && (
-        <div className="row"><span className="grow muted">待評估 {flow.left} 人</span>
-          <button type="button" className="btn quiet" onClick={flow.skip}>略過</button>
-        </div>
-      )}
-      <Title onBack={flow ? undefined : back}><Face id={id} code={info.person.code} /> {info.person.code} {info.person.name} {kind === 'ENTRY' ? '進場前評估' : '放行評估'} <HeatTag show={person.hadEmergency} /></Title>
-      {env && <div className="panel info">{hhmm(env.at)} {envText(env)}</div>}
-      <VitalsForm
-        spec={{ ...FULL, medic: kind === 'RELEASE' }}
-        method={lastMethod()}
-        footer={(v) => {
-          const outcome = assess({ kind, vitals: v, prior: priorOf(person), locked: isLocked(person), rounds: info.completedRounds, prevHr, at: now }, P);
-          return (
-            <>
-              <ReleaseItems outcome={outcome} />
-              <SubmitBar
-                outcome={outcome}
-                onSubmit={async () => {
-                  if (v.tempMethod) rememberMethod(v.tempMethod);
-                  const r = await run(() => submitAssessment(id, kind, v));
-                  if (!r) return;
-                  const { code } = info.person;
-                  if (r.outcome.result === 'RED') { done(flow ? `${code}：紅色流程` : ''); openEmergency(id); }
-                  else if (r.outcome.result === 'PASS') done(`${code} 已列入可派`, r.events);
-                  else if (r.outcome.forced) done(`${code} 不可進場，已轉${STATUS_LABEL[r.outcome.toStatus]}`, r.events);
-                  else if (r.outcome.result === 'FAIL') setFailed(r.outcome);
-                }}
-              />
-            </>
-          );
-        }}
-      />
     </div>
   );
 }
@@ -582,7 +509,7 @@ export function CorrectPage({ id }: { id: string }) {
         spec={spec}
         initial={orig}
         footer={(v) => {
-          const outcome = assess({ kind: orig.kind, vitals: v, prior: orig.prior, locked: false, rounds, prevHr, at: orig.at }, P);
+          const outcome = applyDecision(assess({ kind: orig.kind, vitals: v, prior: orig.prior, locked: false, rounds, prevHr, at: orig.at }, P), orig.decision, orig.prior, orig.at, P);
           return (
             <>
               <ReleaseItems outcome={outcome} />

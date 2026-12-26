@@ -1,13 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SUPPLY_ITEMS } from '../config/logistics';
 import { PROTOCOL as P } from '../config/protocol';
-import { countSupply, orderSupplies, ownerError, receiveOrder, setResupply } from '../db/actions';
+import { countSupply, orderSupplies, ownerError, receiveOrder, setResupply, updateStation } from '../db/actions';
 import { demandText, lineShareUrl, missingGear, supplyInfos, type DemandLine, type SupplyInfo } from '../engine/logistics';
 import { rehabPlace } from '../engine/site';
 import { hhmm, MIN } from '../engine/time';
 import { useApp } from './context';
 import { copyText } from './hooks';
+import { addressOf } from './locate';
 import { Title } from './parts';
+import { SiteTabs } from './station';
 
 const Stepper = ({ label, value, onChange, step = 1, min = 0 }: {
   label: string; value: number; onChange: (n: number) => void; step?: number; min?: number;
@@ -30,8 +32,8 @@ function SupplyRow({ i }: { i: SupplyInfo }) {
     <section className="card stack" data-supply={id}>
       <div className="row">
         <span className="grow">
-          <b style={{ fontSize: 21 }}>{id}</b> {i.level && <span className={`chip ${tone}`}>{word[i.level]}</span>}<br />
-          {i.minutesLeft !== undefined && <><b className="num" style={{ fontSize: 24 }}>約可撐 {Math.floor(i.minutesLeft)} 分</b>{i.estimated && ' 估算'}<br /></>}
+          <b style={{ fontSize: '1.3125rem' }}>{id}</b> {i.level && <span className={`chip ${tone}`}>{word[i.level]}</span>}<br />
+          {i.minutesLeft !== undefined && <><b className="num" style={{ fontSize: '1.5rem' }}>約可撐 {Math.floor(i.minutesLeft)} 分</b>{i.estimated && ' 估算'}<br /></>}
           <span className="muted">
             {i.remaining === undefined ? '尚未盤點' : `${hhmm(i.countedAt!)} 剩 ${i.remaining} ${unit}`}
             {i.remaining !== undefined && i.minutesLeft === undefined && '，再盤點一次才能算消耗'}
@@ -59,8 +61,8 @@ export function SupplyPage() {
   const id = snap.incident.id;
   return (
     <div className="page">
-      <h1>物資</h1>
-      <button type="button" className="btn primary block tall" onClick={() => go({ v: 'demand' })}>發布耗材需求到 LINE</button>
+      <SiteTabs at="supply" />
+      <button type="button" className="btn primary block tall" onClick={() => go({ v: 'demand' })}>📣 發布耗材需求到 LINE</button>
       {pending.length > 0 && (
         <section className="card stack">
           <h2>叫補中 {pending.length} 筆</h2>
@@ -94,6 +96,27 @@ export function DemandPage() {
   const [custom, setCustom] = useState('');
   const [owner, setOwner] = useState(snap.station?.staff.supply ?? '');
   const [eta, setEta] = useState(snap.incident.resupplyMin);
+  const st = snap.station;
+  const target = st?.marks.rehab ?? st?.fire;
+  const saved = st?.address ?? (st?.marks.rehab ? '' : snap.incident.address ?? '');
+  const [address, setAddress] = useState(saved);
+  const [finding, setFinding] = useState(false);
+  const [lat, lng] = [target?.lat, target?.lng];
+  const lookup = async () => {
+    if (lat === undefined || lng === undefined) return;
+    setFinding(true);
+    const a = await addressOf({ lat, lng });
+    setFinding(false);
+    if (a) setAddress(a);
+  };
+  // 有座標、還沒有地址時自動查一次
+  useEffect(() => {
+    if (saved || lat === undefined || lng === undefined) return;
+    let stale = false;
+    setFinding(true);
+    void addressOf({ lat, lng }).then((a) => { if (stale) return; setFinding(false); if (a) setAddress((old) => old || a); });
+    return () => { stale = true; };
+  }, [saved, lat, lng]);
   /** 已記錄過的內容，避免同一份需求用兩種方式分享時重複叫補 */
   const [recorded, setRecorded] = useState('');
   const gear = missingGear(snap.station);
@@ -104,15 +127,16 @@ export function DemandPage() {
   ];
   const lines = items.filter((l) => l.qty > 0);
   const etaAt = now + eta * MIN;
-  const text = demandText(snap, lines, owner.trim(), etaAt, now, P);
-  const error = !lines.length ? '請選擇品項與數量' : ownerError(owner, snap.incident.commander);
-  const signature = JSON.stringify([lines, owner.trim(), eta]);
+  const text = demandText(snap, lines, owner.trim(), etaAt, now, P, address.trim());
+  const error = !lines.length ? '請選擇品項與數量' : !address.trim() ? '請填送達地址' : ownerError(owner, snap.incident.commander);
+  const signature = JSON.stringify([lines, owner.trim(), eta, address.trim()]);
 
   const record = async () => {
     if (recorded === signature) return;
     setRecorded(signature);
     const r = await run(() => orderSupplies(snap.incident.id, lines, owner, etaAt), '已記錄叫補');
-    if (!r) setRecorded('');
+    if (!r) return setRecorded('');
+    if (address.trim() !== st?.address) await updateStation(snap.incident.id, `Rehab 站地址：${address.trim()}`, () => ({ address: address.trim() })).catch(() => undefined);
   };
   const row = (l: DemandLine) => (
     <div key={l.item} className="row">
@@ -123,7 +147,16 @@ export function DemandPage() {
   return (
     <div className="page">
       <Title onBack={back}>耗材需求</Title>
-      <p>送達：<b>{rehabPlace(snap.station)}</b>{!snap.station?.marks.rehab && '。尚未設定地圖座標，訊息不會附位置連結'}</p>
+      <section className="card stack">
+        <h2>📍 送達：{rehabPlace(st)}</h2>
+        <label className="field">送達地址
+          <input value={address} placeholder={finding ? '由座標查詢中' : '例：湖口鄉光復路 12 號，側門'} maxLength={80} autoComplete="off" onChange={(e) => setAddress(e.target.value)} />
+        </label>
+        {target
+          ? <button type="button" className="btn sm" disabled={finding} onClick={lookup}>{finding ? '查詢中' : `用${st?.marks.rehab ? ' Rehab 站' : '事發地點'}座標查地址`}</button>
+          : <p className="muted">尚未設定座標，訊息不會附位置連結。</p>}
+        <p className="muted">地址由座標推算，可能是隔壁門牌，送出前請確認。</p>
+      </section>
       <section className="card stack">
         <h2>耗材</h2>
         {items.slice(0, SUPPLY_ITEMS.length).map(row)}

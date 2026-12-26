@@ -104,7 +104,7 @@ export function EmergencyView({ emergency: e, all, onSelect, onClose, alarm }: {
           ))}
         </div>
       )}
-      <h1 style={{ textAlign: 'center', fontSize: 28 }}>先降溫，再送醫</h1>
+      <h1 style={{ textAlign: 'center', fontSize: '1.75rem' }}>先降溫，再送醫</h1>
       <div className="cols">
         <div className="stack">
           <div className="timer" role="timer" data-testid="collapse-timer">{clock(ms)}</div>
@@ -115,7 +115,7 @@ export function EmergencyView({ emergency: e, all, onSelect, onClose, alarm }: {
           {unknown ? (
             <button type="button" className="btn block" onClick={() => setPanel('identify')}>確認倒下的人是誰</button>
           ) : (
-            <p className="row" style={{ justifyContent: 'center' }}><Face id={person.id} code={person.code} /><b style={{ fontSize: 22 }}>{person.code}</b>　{person.role}</p>
+            <p className="row" style={{ justifyContent: 'center' }}><Face id={person.id} code={person.code} /><b style={{ fontSize: '1.375rem' }}>{person.code}</b>　{person.role}</p>
           )}
           <div>
             <div className="bar"><i style={{ width: `${(ms / span) * 100}%` }} /><u style={{ left: `${(goal / span) * 100}%` }} /></div>
@@ -129,7 +129,7 @@ export function EmergencyView({ emergency: e, all, onSelect, onClose, alarm }: {
           {alarm}
           {advice.text && (
             <div className={`panel ${advice.level === 'STOP' ? 'ok' : 'warn'}`} role="status" data-testid="stop-advice">
-              <b style={{ fontSize: 22 }}>{advice.text}</b>
+              <b style={{ fontSize: '1.375rem' }}>{advice.text}</b>
             </div>
           )}
           {advice.discuss && <div className="panel warn" role="status"><b>{advice.discuss}</b></div>}
@@ -174,7 +174,7 @@ export function EmergencyView({ emergency: e, all, onSelect, onClose, alarm }: {
               複製交班文字
             </button>
           </section>
-          <button type="button" className="btn block" onClick={onClose}>回總覽，計時繼續</button>
+          <button type="button" className="btn block" onClick={onClose}>收起，計時繼續</button>
           <button
             type="button" className="btn primary block"
             onClick={async () => {
@@ -190,7 +190,7 @@ export function EmergencyView({ emergency: e, all, onSelect, onClose, alarm }: {
               onClick={async () => {
                 if (await confirm({
                   title: `解除 ${person.code} 的熱急症？`,
-                  body: '會一直標示「曾熱急症」。先轉醫療評估，之後要休息滿並重新評估才可派。', ok: '解除熱急症', danger: true,
+                  body: '會一直標示「曾熱急症」。先轉醫療評估，之後要休息滿並重新評估才可入室。', ok: '解除熱急症', danger: true,
                 })) await run(() => clearEmergency(e.id), `${person.code} 已解除，轉醫療評估`);
               }}
             >解除熱急症</button>

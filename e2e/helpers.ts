@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
 
 /** 計算點擊次數；體溫數字鍵另計（§11 操作驗收） */
 export class Taps {
@@ -22,50 +22,72 @@ export async function key(page: Page, digits: string) {
 
 export const btn = (page: Page, name: string | RegExp, exact = false) => page.getByRole('button', { name, exact });
 
+/** 已同意使用聲明。聲明本身另有測試 */
+export const agree = (t: Page | BrowserContext) => t.addInitScript(() => sessionStorage.setItem('rehab.agreed', '測試員'));
+
 export async function start(page: Page, types: string[] = []) {
+  await agree(page);
   await page.goto('/');
-  await page.getByLabel('案件名稱').fill('演練 廠房火警');
+  await btn(page, '🧪 演練').click();
+  await page.getByLabel('案件名稱').fill('廠房火警');
+  await page.getByText('鄉鎮市（概略位置）').click();
+  await btn(page, '湖口', true).click();
   for (const t of types) await btn(page, t, true).click();
-  await btn(page, '開始', true).click();
-  await expect(page.getByTestId('ready')).toBeVisible();
+  await btn(page, '確認事件').click();
+  await expect(page.getByTestId('add')).toBeVisible();
+}
+
+export async function other(page: Page, name: string) {
+  await tab(page, '進場');
+  await page.getByText('其他方式').click();
+  await btn(page, name).click();
 }
 
 export async function add(page: Page, unit: string, count: number, role?: string) {
-  await tab(page, '總覽');
-  await btn(page, '人員建檔').click();
+  await other(page, '人員建檔');
   await btn(page, unit, true).click();
   if (role) await btn(page, role, true).click();
   for (let i = 1; i < count; i++) await btn(page, '加 1 人').click();
   await btn(page, new RegExp(`^建檔 ${unit}`)).click();
-  await expect(page.getByTestId('ready')).toBeVisible();
+  await expect(page.getByTestId('add')).toBeVisible();
 }
 
+/** 分頁；「紀錄」「同步」在回報頁內，「耗材」在站點物資頁內 */
 export async function tab(page: Page, name: string) {
-  const top = name === '紀錄' || name === '設定' ? '更多' : name;
-  await page.getByRole('navigation', { name: '主選單' }).getByRole('button', { name: top, exact: true }).click();
-  if (name === '紀錄') await btn(page, '事件紀錄', true).click();
+  const inner: Record<string, [string, string]> = { 紀錄: ['回報', '事件紀錄'], 同步: ['回報', '多裝置同步'], 耗材: ['站點物資', '📦 耗材'] };
+  const [top, sub] = inner[name] ?? [name];
+  await page.getByRole('navigation', { name: '主選單' }).getByRole('button', { name: top }).click();
+  if (sub) await btn(page, sub, true).click();
 }
 
 export const card = (page: Page, code: string) => page.locator(`[data-code="${code}"]`);
+export const count = (page: Page, k: 'GO' | 'HOLD' | 'NO' | 'IN') => page.locator(`[data-count=${k}]`);
+export const tile = (page: Page, i: number) => page.locator('.tile').nth(i);
 
-/** 填完整評估，回傳前停在送出按鈕 */
+/** 自己打完整一套，停在判定按鈕 */
 export async function fillFull(page: Page, v: Partial<Record<'temp' | 'hr' | 'sbp' | 'dbp' | 'spo2' | 'rr', string>> = {}) {
-  await btn(page, '正常', true).click();
   const all = { temp: '368', hr: '88', sbp: '128', dbp: '78', spo2: '98', rr: '16', ...v };
-  const release = await page.getByRole('heading', { name: /放行評估/ }).count();
+  await btn(page, '自己打數字').click();
   // 每格位數足夠會自動跳下一格
   for (const k of ['temp', 'hr', 'sbp', 'dbp', 'spo2', 'rr'] as const) await key(page, all[k]);
-  if (release) await btn(page, '已確認恢復').click();
-  await btn(page, '無症狀', true).click();
-  await btn(page, '已補水', true).click();
+  await btn(page, /^✔ 都正常/).click();
+  const medic = btn(page, '已確認恢復');
+  if (await medic.count()) await medic.click();
 }
 
+export const go = (page: Page) => btn(page, /^✓ 可入室 列入/);
+export const hold = (page: Page) => btn(page, /^⏸ 暫緩 \d/);
+export const no = (page: Page) => btn(page, /^✕ 不可入室/);
+
+/** 名單卡片上的「量測」（卡片本身也是按鈕） */
+export const measure = (page: Page, code: string) => card(page, code).getByRole('button', { name: '量測', exact: true }).click();
+
 export async function makeReady(page: Page, code: string) {
-  await tab(page, '人員');
-  await card(page, code).getByRole('button', { name: /評估/ }).last().click();
+  await tab(page, '進場');
+  await measure(page, code);
   await fillFull(page);
-  await btn(page, '指揮官確認：列入可派').click();
-  await expect(card(page, code)).toContainText('可派');
+  await go(page).click();
+  await expect(card(page, code)).toHaveAttribute('data-gate', 'GO');
 }
 
 /** 對方已在待篩檢畫面；體溫為三位數字 */

@@ -38,7 +38,7 @@ export function timerOf(i: PersonInfo, now: number): { label: string; value: str
         label: x.recheckAt ? `休息，${hhmm(x.recheckAt)} 重測` : `休息，須滿 ${requiredRestMin(restRounds(i.completedRounds, x.restStartedAt), P)} 分`,
         value: since(x.restStartedAt ?? x.statusSince),
       };
-    case 'READY': return { label: '可派剩餘', value: clock(readyExpiresAt(x, P) - now) };
+    case 'READY': return { label: '可入室剩餘', value: clock(readyExpiresAt(x, P) - now) };
     case 'UNASSESSED':
       if (!FRONTLINE_ROLES.includes(x.role) && !x.recheckAt) return { label: '到場，不進火場免量測', value: since(x.arrivedSceneAt) };
       return x.recheckAt ? { label: `${hhmm(x.recheckAt)} 重測`, value: since(x.statusSince) } : { label: '到場', value: since(x.arrivedSceneAt) };

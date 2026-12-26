@@ -18,6 +18,12 @@ export interface Incident {
   resupplyMin: number;
   commander: string;
   protocolVersion: string;
+  /** ＋演練為 true、真實事件為 false；undefined = 還沒選（例如先按了「有人倒下」） */
+  drill?: boolean;
+  /** ＋案件日期 YYYY-MM-DD */
+  date?: string;
+  /** ＋事發地址 */
+  address?: string;
 }
 
 export interface Person {
@@ -68,6 +74,9 @@ export const TEMP_METHODS: readonly TempMethod[] = ['耳溫', '額溫', '肛溫'
 
 export type AssessmentKind = 'ENTRY' | 'SCREEN' | 'RELEASE' | 'RECHECK';
 
+/** ＋指揮官改判：暫緩、不可入室 */
+export type CommanderDecision = 'HOLD' | 'NO';
+
 /** 一次量測的輸入；undefined = 未填 */
 export interface Vitals {
   mentalNormal?: boolean;
@@ -100,6 +109,8 @@ export interface Assessment extends Vitals {
   kind: AssessmentKind;
   result: string;
   reasons: string[];
+  /** ＋指揮官改判得比系統更嚴 */
+  decision?: CommanderDecision;
   /** 被更正的那一筆評估的 id */
   correctedFrom?: string;
   prior: PriorState;
@@ -149,6 +160,8 @@ export interface EventLog {
   incidentId: string;
   at: number;
   action: string;
+  /** ＋操作者姓名（進入系統時填寫） */
+  by?: string;
   personId?: string;
   before?: unknown;
   after?: unknown;
@@ -175,6 +188,10 @@ export interface Station {
   /** 風的來向 */
   windFromDeg?: number;
   marks: Partial<Record<MarkKind, LatLng>>;
+  /** ＋各點位的位置說明 */
+  notes?: Partial<Record<MarkKind, string>>;
+  /** ＋Rehab 站地址，耗材送達用 */
+  address?: string;
   /** 沒有地圖座標時，直接指定在哪一面 */
   openingFace?: Face;
   rehabFace?: Face;

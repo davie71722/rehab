@@ -80,6 +80,10 @@ async function call<T>(url: string, body: object): Promise<T> {
 }
 class SyncError extends Error {}
 
+export interface PlaceHit { name: string; address: string; lat: number; lng: number; /** 只對到鄉鎮等概略位置 */ approximate?: boolean }
+/** 地標、店家、地址搜尋，與大傷後送小幫手用同一個服務 */
+export const searchPlaces = async (q: string) => (await call<{ places?: PlaceHit[] }>(syncUrl(), { search: q })).places ?? [];
+
 /** 展開 Google 地圖短網址（需要已設定同步後端） */
 export const resolveShortLink = async (link: string) => (await call<{ url: string }>(syncUrl(), { resolve: link })).url;
 
@@ -88,7 +92,7 @@ type Payload = { rows: Shared } | { ended: true };
 
 // ── 本機資料 ─────────────────────────────────────────────
 
-const slim = ({ id, incidentId, at, action, personId }: EventLog) => ({ id, incidentId, at, action, personId });
+const slim = ({ id, incidentId, at, action, by, personId }: EventLog) => ({ id, incidentId, at, action, by, personId });
 
 async function readLocal(incidentId: string): Promise<Shared> {
   const s = emptyShared();

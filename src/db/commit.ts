@@ -13,6 +13,9 @@ export class ActionError extends Error {}
 export const committed = new EventTarget();
 let readOnly = false;
 export const setReadOnly = (on: boolean) => { readOnly = on; };
+let operator = '';
+/** 進入系統時填的姓名，記在每一筆事件上 */
+export const setOperator = (name: string) => { operator = name; };
 
 export const uid = () =>
   typeof crypto.randomUUID === 'function'
@@ -43,7 +46,7 @@ export async function commit(
     else await table.delete(c.id);
   }
   const log = (pick: 'before' | 'after'): Logged[] => changes.map((c) => ({ table: c.table, id: c.id, row: c[pick] }));
-  const event: EventLog = { ...e, id: e.id ?? uid(), before: log('before'), after: log('after') };
+  const event: EventLog = { ...e, ...(operator ? { by: operator } : {}), id: e.id ?? uid(), before: log('before'), after: log('after') };
   await db.events.add(event);
   committed.dispatchEvent(new Event('commit'));
   return event.id;

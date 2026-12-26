@@ -43,14 +43,14 @@ export const SUPPLY_ITEMS: readonly SupplyItem[] = [
 export const WATER = '飲用水';
 
 export type MarkKind = 'rehab' | 'opening' | 'command' | 'ambulance' | 'decon' | 'supply' | 'forward';
-export const MARKS: Record<MarkKind, { label: string; short: string; color: string }> = {
-  rehab: { label: 'Rehab 站', short: 'R', color: '#1E6B3C' },
-  opening: { label: '進攻開口', short: '攻', color: '#8A4500' },
-  command: { label: '指揮站', short: '指', color: '#1B2A4A' },
-  ambulance: { label: '救護車', short: '救', color: '#5A3585' },
-  decon: { label: '除污區', short: '污', color: '#6B5B00' },
-  supply: { label: '補給點', short: '補', color: '#10375C' },
-  forward: { label: '前進降溫點', short: '降', color: '#0B6470' },
+export const MARKS: Record<MarkKind, { label: string; short: string; color: string; icon: string; hint: string }> = {
+  rehab: { label: 'Rehab 站', short: 'R', color: '#1E6B3C', icon: '⛺', hint: '冷區、上風、陰涼，遠離廢氣' },
+  opening: { label: '進攻開口', short: '攻', color: '#8A4500', icon: '🔥', hint: '人員由這裡進出火場' },
+  command: { label: '指揮站', short: '指', color: '#1B2A4A', icon: '🚩', hint: '指揮官位置' },
+  ambulance: { label: '救護車', short: '救', color: '#5A3585', icon: '🚑', hint: '待命後送，可直接駛離' },
+  decon: { label: '除污區', short: '污', color: '#6B5B00', icon: '🚿', hint: '工廠、化學火災：在脫裝區之前' },
+  supply: { label: '補給點', short: '補', color: '#10375C', icon: '📦', hint: '補給車卸貨處' },
+  forward: { label: '前進降溫點', short: '降', color: '#0B6470', icon: '🧊', hint: '站點離開口太遠時設置' },
 };
 
 /** 國土測繪中心圖磚 */
@@ -67,3 +67,10 @@ export const ATTRIBUTION = '底圖：內政部國土測繪中心';
 export const GEOCODE_HOST = 'https://nominatim.openstreetmap.org';
 /** 新竹縣中心，未設定火場時的初始畫面 */
 export const HOME_VIEW = { lat: 24.8267, lng: 121.0129, zoom: 12 };
+
+/** 各鄉鎮市中心，與大傷後送小幫手相同。沒有網路時先選概略位置 */
+export const TOWNSHIPS: Record<string, [number, number]> = {
+  竹北: [24.839, 121.004], 竹東: [24.736, 121.09], 新埔: [24.826, 121.073], 關西: [24.788, 121.177], 湖口: [24.903, 121.044],
+  新豐: [24.899, 120.983], 芎林: [24.775, 121.095], 橫山: [24.72, 121.116], 北埔: [24.699, 121.057], 寶山: [24.761, 120.986],
+  峨眉: [24.687, 121.015], 尖石: [24.704, 121.198], 五峰: [24.636, 121.12],
+};

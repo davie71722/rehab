@@ -38,11 +38,11 @@ describe('兩台同時操作', () => {
     const cleared = put(e0, 'persons', { ...x, ...enter('EMERGENCY', at(1)), ...enter('MEDICAL', at(9)), emergencyClearedAt: at(9) });
     expect(P(apply(e0, diff(e0, cleared)), 'x')).toMatchObject({ status: 'MEDICAL', hadEmergency: true, emergencyClearedAt: at(9) });
   });
-  it('可派與醫療評估衝突 → 醫療評估', () => {
+  it('可入室與醫療評估衝突 → 醫療評估', () => {
     const s = both(base, with_(enter('READY', at(5))), with_(enter('MEDICAL', at(4))));
     expect(P(s, 'x').status).toBe('MEDICAL');
   });
-  it('兩台同時派入同一人 → 只算一輪', () => {
+  it('兩台同時入室同一人 → 只算一輪', () => {
     const r = (t: number) => ({ ...round('x', 1, at(t)), id: 'x-r1' });
     const w = (t: number) => put(with_(enter('WORKING', at(t))), 'rounds', r(t));
     const s = both(base, w(5), w(6));

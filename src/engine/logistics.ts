@@ -55,16 +55,20 @@ export function logisticsAlerts(s: Snapshot, now: number, p: Protocol): Alert[] 
 export const missingStaff = (s?: Station) => STAFF_ROLES.filter((r) => !s?.staff[r.id]?.trim());
 export const missingGear = (s?: Station) => Object.entries(s?.gear ?? {}).filter(([, v]) => v === '缺').map(([k]) => k);
 
+/** 分享文字開頭：真實事件不標演練，避免補給單位誤會 */
+const tag = (s: Snapshot) => (s.incident.drill ? '〔演練〕' : '');
+
 export interface DemandLine { item: string; qty: number; unit: string }
 
 /** 分享到 LINE 的耗材需求。只含案件、位置與物資，不含任何人員狀態。 */
-export function demandText(s: Snapshot, lines: readonly DemandLine[], owner: string, etaAt: number, now: number, p: Protocol): string {
+export function demandText(s: Snapshot, lines: readonly DemandLine[], owner: string, etaAt: number, now: number, p: Protocol, address = ''): string {
   const rehab = s.station?.marks.rehab;
   const infos = supplyInfos(s, now, p);
   return [
-    `${p.approved ? '' : '〔演練〕'}【Rehab 耗材需求】${hhmm(now)}`,
+    `${tag(s)}【Rehab 耗材需求】${hhmm(now)}`,
     `案件：${[s.incident.location, s.incident.name].filter(Boolean).join(' ')}`,
-    `送達：${rehabPlace(s.station)}`,
+    `送達：${rehabPlace(s.station)}${s.station?.notes?.rehab ? `（${s.station.notes.rehab}）` : ''}`,
+    ...(address ? [`地址：${address}`] : []),
     ...(rehab ? [`座標：${coordText(rehab)}`, googleMapsUrl(rehab)] : []),
     '需求：',
     ...lines.map((l, i) => {
@@ -87,9 +91,9 @@ export function reportText(s: Snapshot, people: readonly PersonInfo[], now: numb
   const infos = supplyInfos(s, now, p).filter((i) => i.minutesLeft !== undefined).sort((a, b) => a.minutesLeft! - b.minutesLeft!);
   const pending = s.orders.filter((o) => o.receivedAt === undefined);
   return [
-    `${p.approved ? '' : '〔演練〕'}【Rehab 回報】${hhmm(now)}`,
+    `${tag(s)}【Rehab 回報】${hhmm(now)}`,
     `案件：${[s.incident.location, s.incident.name].filter(Boolean).join(' ')}｜站點：${rehabPlace(s.station)}`,
-    `可派 ${ready.length} 人${ready.length ? `：${codes(ready)}` : ''}`,
+    `可入室 ${ready.length} 人${ready.length ? `：${codes(ready)}` : ''}`,
     `作業中 ${n('WORKING')}｜待篩檢 ${n('ARRIVED')}｜休息 ${n('RESTING')}｜降溫 ${n('COOLING')}｜醫療 ${n('MEDICAL')}｜熱急症 ${n('EMERGENCY')}`,
     ...(over.length ? [`作業逾時 ${over.length}：${codes(over)}`] : []),
     ...(late.length ? [`逾時未測 ${late.length}：${codes(late)}`] : []),
@@ -105,9 +109,10 @@ export function reportText(s: Snapshot, people: readonly PersonInfo[], now: numb
 export function siteText(s: Snapshot, now: number): string {
   const marks = Object.entries(s.station?.marks ?? {}) as [keyof typeof MARKS, { lat: number; lng: number }][];
   return [
-    `【Rehab 站位置】${hhmm(now)}`,
+    `${tag(s)}【Rehab 站位置】${hhmm(now)}`,
     `案件：${[s.incident.location, s.incident.name].filter(Boolean).join(' ')}`,
-    ...marks.map(([k, at]) => `${k === 'rehab' ? rehabPlace(s.station) : MARKS[k].label}：${googleMapsUrl(at)}`),
+    ...(s.station?.address ? [`Rehab 站地址：${s.station.address}`] : []),
+    ...marks.map(([k, at]) => `${k === 'rehab' ? rehabPlace(s.station) : MARKS[k].label}${s.station?.notes?.[k] ? `（${s.station.notes[k]}）` : ''}：${googleMapsUrl(at)}`),
   ].join('\n');
 }
 

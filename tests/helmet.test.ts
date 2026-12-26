@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseHelmet } from '../src/ocr/helmet';
 import type { Line } from '../src/ocr/pipeline';
 
-const L = (text: string, size = 100, score = 0.97): Line => ({ text, size, score, x: 0, y: 0 });
+const L = (text: string, size = 100, score = 0.97): Line => ({ text, size, score, w: 100, x: 0, y: 0 });
 
 describe('從頭盔文字挑出分隊與姓名', () => {
   it.each<[string, Line[], string | undefined, string | undefined, boolean]>([

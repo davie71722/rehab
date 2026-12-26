@@ -1,12 +1,12 @@
 /** 使用者操作。每個動作：讀目前資料 → 由規則引擎判斷 → commit。回傳事件 id，供 10 秒復原。 */
 import { PROTOCOL as P } from '../config/protocol';
-import { assess, enter, isLocked, priorOf, type AssessOutcome } from '../engine/assess';
+import { applyDecision, assess, enter, isLocked, priorOf, type AssessOutcome } from '../engine/assess';
 import { effectiveAssessments, effectiveStatus, prevHrOf, readyExpiresAt } from '../engine/people';
 import { STATUS_LABEL } from '../engine/text';
 import { MIN } from '../engine/time';
 import { LOW_AIR } from '../engine/triage';
 import type {
-  Assessment, AssessmentKind, Cooling, CoolingMethod, Emergency, EnvReading, Incident, Station, StationMove, SupplyCount, SupplyOrder, Person, Vitals, WorkRound,
+  Assessment, AssessmentKind, CommanderDecision, Cooling, CoolingMethod, Emergency, EnvReading, Incident, LatLng, Station, StationMove, SupplyCount, SupplyOrder, Person, Vitals, WorkRound,
 } from '../engine/types';
 import { ActionError, changed, commit, created, tx, uid, type Change } from './commit';
 import { db } from './db';
@@ -45,21 +45,42 @@ const endCoolings = async (personId: string, at: number) =>
 
 // ── 案件 ────────────────────────────────────────────────
 
-export type IncidentInput = Pick<Incident, 'name' | 'location' | 'type' | 'commander'>;
+export type IncidentInput = Pick<Incident, 'name' | 'location' | 'type' | 'commander' | 'drill' | 'date' | 'address'>;
+/** 事發地點：座標同時作為火場中心 */
+export interface PlaceInput extends LatLng { label: string; address?: string }
 
 const resupplyFor = (type: Incident['type']) =>
   type.includes('山區') ? P.supply.resupplyMountainMin : P.supply.resupplyFlatMin;
 
-export const createIncident = (input: IncidentInput, now = Date.now()) =>
+export const createIncident = (input: IncidentInput, now = Date.now(), place?: PlaceInput) =>
   tx(async () => {
     const incident: Incident = {
       id: uid(), ...input, startedAt: now, resupplyMin: resupplyFor(input.type), protocolVersion: P.version,
     };
-    await commit({ incidentId: incident.id, at: now, action: `開案：${incident.name}` }, [created('incidents', incident)]);
+    if (place) Object.assign(incident, { location: place.label, address: place.address });
+    await commit({ incidentId: incident.id, at: now, action: `開案：${incident.name}` }, [
+      created('incidents', incident),
+      ...(place ? [created('stations', { ...blankStation(incident.id), fire: { lat: place.lat, lng: place.lng } } as Station)] : []),
+    ]);
     return incident.id;
   });
 
-export const updateIncident = (id: string, input: IncidentInput, now = Date.now()) =>
+/** 改事發地點。火場中心一起移動，其他點位不動。 */
+export const setPlace = (id: string, place: PlaceInput, now = Date.now()) =>
+  tx(async () => {
+    const i = await db.incidents.get(id);
+    if (!i) throw new ActionError('找不到案件');
+    const saved = await db.stations.get(id);
+    const after: Station = { ...(saved ?? blankStation(id)), fire: { lat: place.lat, lng: place.lng } };
+    return [
+      await commit({ incidentId: id, at: now, action: `事發地點：${place.label}` }, [
+        changed('incidents', i, { location: place.label, address: place.address }),
+        { table: 'stations', id, before: saved, after },
+      ]),
+    ];
+  });
+
+export const updateIncident = (id: string, input: Partial<IncidentInput>, now = Date.now()) =>
   tx(async () => {
     const i = await db.incidents.get(id);
     if (!i) throw new ActionError('找不到案件');
@@ -67,7 +88,7 @@ export const updateIncident = (id: string, input: IncidentInput, now = Date.now(
       changed('incidents', i, {
         ...input,
         // 類型沒變就保留手動調整過的補給時間
-        resupplyMin: resupplyFor(input.type) === resupplyFor(i.type) ? i.resupplyMin : resupplyFor(input.type),
+        ...(input.type && resupplyFor(input.type) !== resupplyFor(i.type) ? { resupplyMin: resupplyFor(input.type) } : {}),
       }),
     ]);
   });
@@ -79,7 +100,7 @@ export const closeIncident = (id: string, now = Date.now()) =>
     await commit({ incidentId: id, at: now, action: '結案' }, [changed('incidents', i, { closedAt: now })]);
   });
 
-// ── 建檔、派入、到站 ─────────────────────────────────────
+// ── 建檔、入室、到站 ─────────────────────────────────────
 
 const codePrefix = (unit: string) => unit.replace(/（.*?）/g, '');
 
@@ -116,15 +137,15 @@ export const registerInside = (personId: string, inAt: number, now = Date.now())
   });
 
 /** 拍頭盔建檔：一張照片一個人。照片另外存，不寫進事件紀錄。 */
-export const addByPhoto = (incidentId: string, input: { unit: string; role: string; team?: number }, data: string, now = Date.now()) =>
+export const addByPhoto = (incidentId: string, input: { unit: string; role: string; team?: number }, data?: string, now = Date.now()) =>
   tx(async () => {
     const prefix = codePrefix(input.unit);
     const p: Person = {
       ...newPerson(incidentId, input.unit, input.role, codeOf(prefix, await nextNumber(incidentId, prefix)), now, now),
       ...(input.team ? { team: input.team } : {}),
     };
-    const event = await commit({ incidentId, personId: p.id, at: now, action: `拍頭盔建檔：${p.code}（${p.role}）` }, [created('persons', p)]);
-    await db.photos.put({ id: p.id, incidentId, at: now, data });
+    const event = await commit({ incidentId, personId: p.id, at: now, action: `${data ? '拍頭盔' : '手動'}建檔：${p.code}（${p.role}）` }, [created('persons', p)]);
+    if (data) await db.photos.put({ id: p.id, incidentId, at: now, data });
     return { code: p.code, id: p.id, events: [event] };
   });
 
@@ -241,15 +262,15 @@ export const setName = (personId: string, name: string, now = Date.now()) =>
     ];
   });
 
-/** 派入。只接受目前仍為「可派」的人，沒有強制選項。 */
+/** 入室。只接受目前仍為「可入室」的人，沒有強制選項。 */
 export const dispatchPersons = (ids: string[], now = Date.now()) =>
   tx(async () => {
     const events: string[] = [];
     for (const id of ids) {
       const p = await getPerson(id);
-      if (isLocked(p) || effectiveStatus(p, now, P) !== 'READY') throw new ActionError(`${p.code} 目前不可派`);
+      if (isLocked(p) || effectiveStatus(p, now, P) !== 'READY') throw new ActionError(`${p.code} 目前不可入室`);
       const no = (await roundsOf(id)).length + 1;
-      // 固定的編號：兩台裝置同時派入同一人時，合併後仍是同一輪
+      // 固定的編號：兩台裝置同時入室同一人時，合併後仍是同一輪
       const round: WorkRound = { id: `${id}-r${no}`, incidentId: p.incidentId, personId: id, no, inAt: now };
       events.push(
         await commit({ incidentId: p.incidentId, personId: id, at: now, action: `${p.code} 進場，第 ${round.no} 輪` }, [
@@ -304,7 +325,7 @@ const completedBefore = (rounds: WorkRound[], at: number) => rounds.filter((r) =
 
 const RESULT_TEXT: Record<AssessOutcome['result'], string> = {
   RED: '紅：熱急症', MEDICAL: '醫療評估', ORANGE: '橙：主動降溫', GREEN: '綠：休息補水',
-  PASS: '符合放行條件，指揮官確認可派', FAIL: '不符合放行條件', INCOMPLETE: '未完成', RECORDED: '已記錄',
+  PASS: '符合放行條件，指揮官確認可入室', FAIL: '不符合放行條件', INCOMPLETE: '未完成', RECORDED: '已記錄',
 };
 const KIND_TEXT: Record<AssessmentKind, string> = {
   ENTRY: '進場前評估', SCREEN: '出場快篩', RELEASE: '放行評估', RECHECK: '重測',
@@ -319,20 +340,20 @@ const ALLOWED: Record<AssessmentKind, Person['status'][]> = {
   RECHECK: ['COOLING', 'EMERGENCY', 'MEDICAL'],
 };
 
-export const submitAssessment = (personId: string, kind: AssessmentKind, vitals: Vitals, now = Date.now()) =>
+export const submitAssessment = (personId: string, kind: AssessmentKind, vitals: Vitals, now = Date.now(), decision?: CommanderDecision) =>
   tx(async (): Promise<AssessedResult> => {
     let p = await getPerson(personId);
     if (!ALLOWED[kind].includes(p.status)) throw new ActionError(`${p.code} 的狀態已改變，請重新開啟`);
     if (effectiveStatus(p, now, P) !== p.status) p = { ...p, ...enter('UNASSESSED', readyExpiresAt(p, P)) };
     const rounds = await roundsOf(personId);
     const prevHr = prevHrOf(await db.assessments.where('personId').equals(personId).toArray(), personId, now);
-    const outcome = assess(
+    const outcome = applyDecision(assess(
       { kind, vitals, prior: priorOf(p), locked: isLocked(p), rounds: completedBefore(rounds, now), prevHr, at: now }, P,
-    );
+    ), decision, priorOf(p), now, P);
     if (outcome.result === 'INCOMPLETE') return { outcome, events: [] };
     const record: Assessment = {
       id: uid(), incidentId: p.incidentId, personId, at: now, kind, ...cleanVitals(vitals),
-      result: outcome.result, reasons: outcome.reasons, prior: priorOf(p), toStatus: outcome.toStatus,
+      result: outcome.result, reasons: outcome.reasons, prior: priorOf(p), toStatus: outcome.toStatus, ...(decision ? { decision } : {}),
     };
     const changes: Change[] = [created('assessments', record)];
     const last = rounds.at(-1);
@@ -365,9 +386,9 @@ export const correctAssessment = (assessmentId: string, vitals: Vitals, now = Da
 
     const inEmergency = orig.prior.status === 'EMERGENCY';
     const rounds = await roundsOf(p.id);
-    const outcome = assess(
+    const outcome = applyDecision(assess(
       { kind: orig.kind, vitals, prior: orig.prior, locked: false, rounds: completedBefore(rounds, orig.at), prevHr: prevHrOf(every, p.id, orig.at, orig.id), at: orig.at }, P,
-    );
+    ), orig.decision, orig.prior, orig.at, P);
     if (outcome.result === 'INCOMPLETE') return { outcome, events: [] };
 
     const since = orig.toStatus === orig.prior.status ? orig.prior.statusSince : orig.at;
@@ -378,7 +399,7 @@ export const correctAssessment = (assessmentId: string, vitals: Vitals, now = Da
     const record: Assessment = {
       id: uid(), incidentId: p.incidentId, personId: p.id, at: orig.at, kind: orig.kind, ...cleanVitals(vitals),
       result: outcome.result, reasons: outcome.reasons, prior: orig.prior,
-      toStatus: reapply ? outcome.toStatus : orig.toStatus, correctedFrom: orig.id,
+      toStatus: reapply ? outcome.toStatus : orig.toStatus, correctedFrom: orig.id, ...(orig.decision ? { decision: orig.decision } : {}),
     };
     const changes: Change[] = [created('assessments', record)];
     let note: string | undefined;
@@ -443,7 +464,7 @@ export const expireReady = (incidentId: string, now = Date.now()) =>
       // 固定的事件編號：多台裝置各自判定逾時，只留一筆
       const eventId = `expire-${p.id}-${p.readyAt ?? p.statusSince}`;
       if (await db.events.get(eventId)) continue;
-      await commit({ id: eventId, incidentId, personId: p.id, at: now, action: `${p.code} 可派逾時，退回未評估` }, [
+      await commit({ id: eventId, incidentId, personId: p.id, at: now, action: `${p.code} 可入室逾時，退回未評估` }, [
         changed('persons', p, enter('UNASSESSED', readyExpiresAt(p, P))),
       ]);
     }
@@ -566,7 +587,7 @@ export const transport = (emergencyId: string, now = Date.now()) =>
 
 /**
  * 解除熱急症（2026-12-26 指示，取代規格 §3.2「不提供解除」）。
- * hadEmergency 保留作為標示；先轉醫療評估，之後仍須休息滿並重新評估才可派。
+ * hadEmergency 保留作為標示；先轉醫療評估，之後仍須休息滿並重新評估才可入室。
  */
 export const clearEmergency = (emergencyId: string, now = Date.now()) =>
   tx(async () => {

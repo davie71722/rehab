@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Helmet } from './helmet';
+import type { Reading } from './monitor';
 import type { Pixels } from './pipeline';
 import type { FromWorker, ToWorker } from './worker';
 
@@ -15,7 +16,7 @@ export const useOcr = () => useSyncExternalStore((f) => { listeners.add(f); retu
 
 let worker: Worker | undefined;
 let next = 0;
-const waiting = new Map<number, (h: Helmet | undefined) => void>();
+const waiting = new Map<number, (found: unknown) => void>();
 const send = (m: ToWorker, transfer: Transferable[] = []) => worker!.postMessage(m, transfer);
 
 /** 載入辨識功能。第一次需要網路，之後離線可用。 */
@@ -28,7 +29,7 @@ export function prepareOcr() {
       else if (m.type === 'ready') set({ status: 'ready', percent: 100 });
       else if (m.type === 'failed') set({ status: 'failed', percent: 0 });
       else {
-        waiting.get(m.id)?.(m.type === 'result' ? m.helmet : undefined);
+        waiting.get(m.id)?.(m.type === 'result' ? m.found : undefined);
         waiting.delete(m.id);
       }
     };
@@ -44,11 +45,14 @@ export function prepareOcr() {
 }
 
 /** 讀不到或功能沒載入時回傳 undefined */
-export function readHelmet(pixels: Pixels): Promise<Helmet | undefined> {
+function read<T>(what: 'helmet' | 'monitor', pixels: Pixels): Promise<T | undefined> {
   prepareOcr();
   return new Promise((ok) => {
     const id = next++;
-    waiting.set(id, ok);
-    send({ type: 'read', id, pixels }, [pixels.data.buffer as ArrayBuffer]);
+    waiting.set(id, (found) => ok(found as T | undefined));
+    send({ type: 'read', id, pixels, what }, [pixels.data.buffer as ArrayBuffer]);
   });
 }
+export const readHelmet = (pixels: Pixels) => read<Helmet>('helmet', pixels);
+/** 生理監視器、血壓計、血氧機、體溫計 */
+export const readMonitor = (pixels: Pixels) => read<Reading>('monitor', pixels);

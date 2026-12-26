@@ -55,7 +55,7 @@ export function buildAlerts(
   const medical = pick('MEDICAL');
   add(4, 'MEDICAL_OVERDUE', medical, `${medical.length} 人醫療評估中，滿 ${p.medical.monitorMaxMin} 分鐘未監測：${names(medical)}`);
   const due = people.filter(isAssessDue);
-  add(4, 'ASSESS_DUE', due, `${due.length} 人時間到，該做放行評估：${names(due)}`);
+  add(4, 'ASSESS_DUE', due, `${due.length} 人時間到，請重新量測：${names(due)}`);
   const nonEntry = people.filter((i) => isNonEntryOverdue(i, now, p));
   add(7, 'NON_ENTRY_OVERDUE', nonEntry, `${nonEntry.length} 位非入室人員逾時未評估：${names(nonEntry)}`);
   return alerts.sort((a, b) => a.level - b.level);

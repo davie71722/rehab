@@ -2,7 +2,7 @@ import type { Protocol } from '../config/protocol';
 import { evaluateRelease, requiredRestMin, restRounds, type ReleaseResult } from './release';
 import { MIN, minutesBetween } from './time';
 import { forcedTransfer, redReasons, screen } from './triage';
-import type { AssessmentKind, Person, PriorState, Status, Vitals } from './types';
+import type { AssessmentKind, CommanderDecision, Person, PriorState, Status, Vitals } from './types';
 
 export interface AssessInput {
   kind: AssessmentKind;
@@ -63,6 +63,22 @@ export function enter(status: Status, at: number): Partial<Person> {
     default:
       return { ...base, restStartedAt: undefined };
   }
+}
+
+/**
+ * 指揮官改判：只能比系統更嚴。暫緩＝隔一段時間重測；不可入室＝交給救護人員評估。
+ * 系統已判定須處置（降溫、醫療、紅色）時不受影響。
+ */
+export function applyDecision(o: AssessOutcome, decision: CommanderDecision | undefined, prior: PriorState, at: number, p: Protocol): AssessOutcome {
+  if (!decision || !['PASS', 'FAIL', 'INCOMPLETE'].includes(o.result) || o.toStatus === 'MEDICAL') return o;
+  const reasons = o.result === 'INCOMPLETE' ? [] : o.reasons;
+  if (decision === 'NO') return { ...o, result: 'FAIL', reasons: [...reasons, '指揮官判定不可入室'], toStatus: 'MEDICAL', patch: enter('MEDICAL', at) };
+  if (o.result === 'FAIL') return o;
+  const recheckAt = at + p.release.recheckMin * MIN;
+  const hold = { ...o, result: 'FAIL' as const, reasons: [...reasons, '指揮官判定暫緩'] };
+  return prior.status === 'READY'
+    ? { ...hold, toStatus: 'UNASSESSED', patch: { ...enter('UNASSESSED', at), recheckAt } }
+    : { ...hold, toStatus: prior.status, patch: { recheckAt } };
 }
 
 /** 一次評估之後，人員應該變成什麼狀態（§3.2、§4、§5.2）。 */
@@ -138,7 +154,7 @@ export function assess(input: AssessInput, p: Protocol): AssessOutcome {
     onlyRest && prior.restStartedAt !== undefined
       ? prior.restStartedAt + requiredRestMin(rounds, p) * MIN
       : at + p.release.recheckMin * MIN;
-  // 可派者重新評估不符合：立即撤回可派。
+  // 可入室者重新評估不符合：立即撤回可入室。
   if (prior.status === 'READY') {
     return go('FAIL', release.reasons, 'UNASSESSED', { release, referral, patch: { ...enter('UNASSESSED', at), recheckAt } });
   }

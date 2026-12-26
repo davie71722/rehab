@@ -8,8 +8,8 @@ import type { Status } from './types';
 export const t1 = (n: number) => n.toFixed(1);
 
 export const STATUS_LABEL: Record<Status, string> = {
-  UNASSESSED: '未評估',
-  READY: '可派',
+  UNASSESSED: '待量測',
+  READY: '可入室',
   WORKING: '作業中',
   ARRIVED: '待篩檢',
   RESTING: '休息補水',
@@ -92,7 +92,7 @@ export function protocolTable(p: Protocol): { group: string; rows: [string, stri
         ['強制轉主動降溫', `體溫 ≥ ${t1(p.release.forceCoolingTempC)}°C`],
         ['不符合後重測', `${p.release.recheckMin} 分鐘`],
         ['轉醫療評估', `休息滿 ${p.release.toMedicalAfterRestMin} 分鐘後不符合，降溫後重測仍不符合`],
-        ['可派有效時間', `${p.timing.readyValidMin} 分鐘`],
+        ['可入室有效時間', `${p.timing.readyValidMin} 分鐘`],
         ['初次進場前心率', releaseCriteria(p, 0).hr.criterion],
         ['不進火場的人員', p.timing.nonEntryAssessEveryMin === null ? '免量測；要進場須先完整評估' : `每 ${p.timing.nonEntryAssessEveryMin} 分鐘評估`],
       ],

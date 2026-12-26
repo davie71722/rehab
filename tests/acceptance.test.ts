@@ -16,7 +16,7 @@ const run = (kind: AssessInput['kind'], vitals: Vitals, p: Person, when: number,
   assess({ kind, vitals, prior: priorOf(p), locked: isLocked(p), rounds, at: when }, P);
 
 describe('§11 規則引擎驗收', () => {
-  it('1（修改）台北情境：司機到場 5 小時、從未評估 → 不進火場免提醒，但絕對不可派', () => {
+  it('1（修改）台北情境：司機到場 5 小時、從未評估 → 不進火場免提醒，但絕對不可入室', () => {
     const driver = person({ role: '司機／幫浦操作' });
     const people = buildPeople(snap({ persons: [driver] }), at(300), P);
     expect(dispatchList(people, at(300))).toEqual([]);
@@ -64,7 +64,7 @@ describe('§11 規則引擎驗收', () => {
     }
   });
 
-  it('7（修改）熱急症未解除或已送醫者，全部數值正常 → 仍不可派', () => {
+  it('7（修改）熱急症未解除或已送醫者，全部數值正常 → 仍不可入室', () => {
     expect(evaluateRelease(OK_VITALS, { rounds: 1, restMin: 99, locked: true }, P).passed).toBe(false);
     for (const status of ['EMERGENCY', 'OUT', 'RESTING', 'UNASSESSED'] as const) {
       const p = person({ status, hadEmergency: true, restStartedAt: at(0) });
@@ -75,7 +75,7 @@ describe('§11 規則引擎驗收', () => {
     const o = run('RELEASE', OK_VITALS, cleared, at(31), 1);
     expect(o.toStatus).toBe('READY');
     expect(o.patch.hadEmergency).toBeUndefined();
-    // 即使資料被寫成 READY，可派名單仍不列入
+    // 即使資料被寫成 READY，可入室名單仍不列入
     const bad = person({ status: 'READY', readyAt: at(0), hadEmergency: true });
     expect(dispatchList(buildPeople(snap({ persons: [bad] }), at(1), P), at(1))).toEqual([]);
   });

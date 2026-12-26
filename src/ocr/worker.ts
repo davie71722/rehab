@@ -2,15 +2,16 @@
 import * as ort from 'onnxruntime-web/wasm';
 import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 import { parseHelmet } from './helmet';
+import { parseMonitor } from './monitor';
 import { readText, type Models, type Pixels, type Run } from './pipeline';
 
 const CACHE = 'rehab-ocr-ppocrv6';
-export type ToWorker = { type: 'load'; base: string } | { type: 'read'; id: number; pixels: Pixels };
+export type ToWorker = { type: 'load'; base: string } | { type: 'read'; id: number; pixels: Pixels; what: 'helmet' | 'monitor' };
 export type FromWorker =
   | { type: 'progress'; done: number }
   | { type: 'ready' }
   | { type: 'failed' }
-  | { type: 'result'; id: number; helmet: ReturnType<typeof parseHelmet> }
+  | { type: 'result'; id: number; found: ReturnType<typeof parseHelmet> | ReturnType<typeof parseMonitor> }
   | { type: 'error'; id: number };
 
 const post = (m: FromWorker) => self.postMessage(m);
@@ -70,7 +71,9 @@ self.onmessage = ({ data: m }: MessageEvent<ToWorker>) => {
   queue = queue.then(async () => {
     try {
       if (!models) throw new Error('尚未載入');
-      post({ type: 'result', id: m.id, helmet: parseHelmet(await readText(m.pixels, await models)) });
+      const device = m.what === 'monitor';
+      const lines = await readText(m.pixels, await models, device);
+      post({ type: 'result', id: m.id, found: device ? parseMonitor(lines) : parseHelmet(lines) });
     } catch {
       post({ type: 'error', id: m.id });
     }

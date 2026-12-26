@@ -90,7 +90,7 @@ describe('放行評估', () => {
       expect(run('RELEASE', { temp: 39, symptoms: ['胸悶、胸痛'] }, p, at(35), 1).toStatus).toBe('MEDICAL');
     }
   });
-  it('38.0–38.4 或其他症狀 → 不可派，只建議轉送', () => {
+  it('38.0–38.4 或其他症狀 → 不可入室，只建議轉送', () => {
     const p = person({ status: 'RESTING', restStartedAt: at(0) });
     expect(run('RELEASE', { ...OK_VITALS, temp: 38.4 }, p, at(22), 1)).toMatchObject({ toStatus: 'RESTING', referral: 'COOLING' });
     expect(run('RELEASE', { ...OK_VITALS, symptoms: ['呼吸困難'] }, p, at(22), 1)).toMatchObject({ toStatus: 'RESTING', referral: 'MEDICAL' });
@@ -102,7 +102,7 @@ describe('放行評估', () => {
   });
 });
 
-it('可派者重新評估不符合 → 撤回可派', () => {
+it('可入室者重新評估不符合 → 撤回可入室', () => {
   const p = person({ status: 'READY', readyAt: at(0), restStartedAt: at(-30) });
   expect(run('RELEASE', { ...OK_VITALS, hr: 120 }, p, at(10), 1)).toMatchObject({ toStatus: 'UNASSESSED', patch: { recheckAt: at(30) } });
 });
@@ -183,7 +183,7 @@ describe('解除後再次熱急症', () => {
 });
 
 describe('名單、排序、警示', () => {
-  it('可派排序：輪次少 → 作業短 → 休息長', () => {
+  it('可入室排序：輪次少 → 作業短 → 休息長', () => {
     const mk = (code: string, restStartedAt?: number) => person({ code, status: 'READY', readyAt: at(100), restStartedAt });
     const [a, b, c, d] = [mk('A', at(60)), mk('B', at(60)), mk('C', at(70)), mk('D')];
     const rounds = [round(a!.id, 1, at(0), at(30)), round(b!.id, 1, at(0), at(20)), round(c!.id, 1, at(0), at(20))];
@@ -250,7 +250,7 @@ describe('消防署指引', () => {
     expect(rel({ hr: 111 }, 110).toStatus).toBe('RESTING');
     expect(rel({ hr: 111 }, 115).toStatus).toBe('MEDICAL');
   });
-  it('SpCO 未量不擋，> 5% 不可派；回場須救護人員確認，初次進場不需要', () => {
+  it('SpCO 未量不擋，> 5% 不可入室；回場須救護人員確認，初次進場不需要', () => {
     const ctx = { rounds: 1, restMin: 30, locked: false };
     expect(evaluateRelease(OK_VITALS, ctx, P).passed).toBe(true);
     expect(evaluateRelease({ ...OK_VITALS, spco: 5 }, ctx, P).passed).toBe(true);
@@ -289,7 +289,7 @@ describe('連續評估、小組、回報', () => {
     expect(assessQueue(buildPeople(wait, at(19), P))).toHaveLength(0);
     expect(assessQueue(buildPeople(wait, at(20), P))).toHaveLength(1);
   });
-  it('全員可派才算整組可派；停止出勤者不計', () => {
+  it('全員可入室才算整組可入室；停止出勤者不計', () => {
     const mk = (status: Person['status']) => person({ status, readyAt: at(0), team: 2 });
     const ready = (...st: Person['status'][]) => teamsOf(buildPeople(snap({ persons: st.map(mk) }), at(1), P))[0]!.ready;
     expect([ready('READY', 'READY'), ready('READY', 'RESTING'), ready('READY', 'OUT')]).toEqual([true, false, true]);
@@ -297,7 +297,7 @@ describe('連續評估、小組、回報', () => {
   it('回報文字：人數、逾時、物資；不含姓名與數值', () => {
     const named = snap({ ...s, persons: [{ ...rest, name: '王小明' }, fresh, driver], counts: [{ id: 'c', incidentId: 'i', item: '飲用水', at: at(30), remaining: 2 }] });
     const t = reportText(named, buildPeople(named, at(31), P), at(31), P);
-    for (const x of ['可派 0 人', '休息 1', '逾時未測 1：湖口-01', '飲用水約可撐']) expect(t).toContain(x);
+    for (const x of ['可入室 0 人', '休息 1', '逾時未測 1：湖口-01', '飲用水約可撐']) expect(t).toContain(x);
     expect(t).not.toContain('王小明');
   });
   it('數字鍵自動跳格的位數', () => {

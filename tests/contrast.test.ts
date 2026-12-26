@@ -4,9 +4,8 @@ import { describe, expect, it } from 'vitest';
 
 const css = readFileSync('src/ui/styles.css', 'utf8');
 const vars = (block: string) => Object.fromEntries([...block.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})/g)].map((m) => [m[1]!, m[2]!]));
-const blocks = [...css.matchAll(/:root \{([^}]*)\}/g)].map((m) => vars(m[1]!));
-const light = blocks[0]!;
-const dark = { ...light, ...blocks[1]! };
+const night = vars(css.match(/:root \{([^}]*)\}/)![1]!);
+const day = { ...night, ...vars(css.match(/:root\[data-theme='day'\] \{([^}]*)\}/)![1]!) };
 
 const lum = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -17,11 +16,12 @@ const ratio = (a: string, b: string) => {
   return (x! + 0.05) / (y! + 0.05);
 };
 const PAIRS = [
-  ['text', 'bg'], ['text', 'surface'], ['muted', 'bg'], ['muted', 'surface'], ['muted', 'idle-bg'], ['link', 'surface'], ['on-brand', 'brand'],
-  ['on-brand', 'brand-2'], ['on-red', 'red'], ['red-text', 'bg'], ['red-text', 'red-bg'], ['ok', 'ok-bg'], ['warn', 'warn-bg'],
-  ['warn', 'surface'], ['med', 'med-bg'], ['info', 'info-bg'], ['idle', 'idle-bg'],
+  ['text', 'bg'], ['text', 'panel'], ['text', 'panel2'], ['text', 'blue-d'], ['muted', 'bg'], ['muted', 'panel'], ['muted', 'panel2'], ['muted', 'bar'],
+  ['on', 'green'], ['on', 'blue'], ['green-t', 'green-d'], ['yellow-t', 'yellow-d'], ['red-t', 'red-d'], ['red-t', 'bg'], ['blue-t', 'blue-d'],
+  ['orange', 'warn-bg'], ['orange', 'panel'], ['purple', 'purple-bg'], ['blue', 'panel'],
 ];
 
-describe.each([['淺色', light], ['深色', dark]])('%s', (_, v) => {
+describe.each([['夜間', night], ['日間', day]])('%s', (_, v) => {
   it.each(PAIRS)('%s / %s', (fg, bg) => expect(ratio(v[fg!]!, v[bg!]!)).toBeGreaterThanOrEqual(4.5));
+  it('紅底白字', () => expect(ratio('#ffffff', v.danger!)).toBeGreaterThanOrEqual(4.5));
 });

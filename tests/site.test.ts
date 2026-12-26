@@ -116,7 +116,12 @@ describe('耗材', () => {
     });
     s.incident.name = '廠房火警';
     s.incident.location = '湖口鄉';
-    const t = demandText(s, [{ item: '飲用水', qty: 6, unit: '箱' }, { item: '大風扇', qty: 2, unit: '台' }], '乙', at(70), at(30), P);
+    s.incident.drill = true;
+    const t = demandText(s, [{ item: '飲用水', qty: 6, unit: '箱' }, { item: '大風扇', qty: 2, unit: '台' }], '乙', at(70), at(30), P, '湖口鄉光復路 12 號');
+    expect(t).toContain('地址：湖口鄉光復路 12 號');
+    // 真實事件不可標成演練，否則補給單位可能不送
+    s.incident.drill = false;
+    expect(demandText(s, [{ item: '飲用水', qty: 6, unit: '箱' }], '乙', at(70), at(30), P)).not.toContain('演練');
     for (const x of ['〔演練〕', '湖口鄉 廠房火警', '送達：第三面 Rehab 站', 'https://www.google.com/maps/', '1. 飲用水 6 箱（現有約可撐 15 分鐘）', '2. 大風扇 2 台', '補給負責人：乙']) {
       expect(t).toContain(x);
     }

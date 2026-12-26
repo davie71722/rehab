@@ -28,7 +28,7 @@ async function working(id: string, t = 0) {
   await A.dispatchPersons([id], at(t));
 }
 
-describe('建檔與派入', () => {
+describe('建檔與入室', () => {
   it('代號接續、山區補給預設 90 分鐘、protocol 版本入案', async () => {
     await add(3);
     await add(2);
@@ -36,13 +36,13 @@ describe('建檔與派入', () => {
     expect((await people()).map((p) => p.code)).toEqual(['新工-01', '湖口-01', '湖口-02', '湖口-03', '湖口-04', '湖口-05'].sort());
     expect(await db.incidents.get(inc)).toMatchObject({ resupplyMin: 90, protocolVersion: P.version });
   });
-  it('未評估、逾時者不可派；整批失敗不留半套', async () => {
+  it('未評估、逾時者不可入室；整批失敗不留半套', async () => {
     const [a, b] = await add(2);
     await A.submitAssessment(a!, 'ENTRY', OK_VITALS, at(0));
-    await expect(A.dispatchPersons([a!, b!], at(1))).rejects.toThrow('不可派');
+    await expect(A.dispatchPersons([a!, b!], at(1))).rejects.toThrow('不可入室');
     expect((await get(a!)).status).toBe('READY');
     expect(await db.rounds.count()).toBe(0);
-    await expect(A.dispatchPersons([a!], at(60))).rejects.toThrow('不可派');
+    await expect(A.dispatchPersons([a!], at(60))).rejects.toThrow('不可入室');
     await A.expireReady(inc, at(61));
     expect(await get(a!)).toMatchObject({ status: 'UNASSESSED', statusSince: at(60) });
   });
@@ -64,7 +64,7 @@ it('補登已在火場內：作業計時從進場起算、標示未經評估，�
 });
 
 describe('完整循環', () => {
-  it('評估 → 派入 → 到站 → 綠 → 休息 → 放行 → 第 2 輪', async () => {
+  it('評估 → 入室 → 到站 → 綠 → 休息 → 放行 → 第 2 輪', async () => {
     const [id] = await add();
     await working(id!);
     await A.arrivePersons([id!], at(25));
@@ -137,7 +137,7 @@ describe('熱急症', () => {
 });
 
 describe('解除熱急症', () => {
-  it('轉醫療評估、標示保留；休息滿並重新評估才可派；誤按解除可復原', async () => {
+  it('轉醫療評估、標示保留；休息滿並重新評估才可入室；誤按解除可復原', async () => {
     const [id] = await add();
     await working(id!);
     const e = await A.declareEmergency(id!, at(5));
@@ -148,7 +148,7 @@ describe('解除熱急症', () => {
     await A.clearEmergency(e, at(9));
     expect(await get(id!)).toMatchObject({ status: 'MEDICAL', hadEmergency: true, emergencyClearedAt: at(9) });
     expect((await db.coolings.toArray())[0]!.endAt).toBe(at(9));
-    await expect(A.dispatchPersons([id!], at(10))).rejects.toThrow('不可派');
+    await expect(A.dispatchPersons([id!], at(10))).rejects.toThrow('不可入室');
     await A.medicalDecision(id!, 'RESTING', at(12));
     expect((await A.submitAssessment(id!, 'RELEASE', OK_VITALS, at(41))).outcome.result).toBe('FAIL');
     expect((await A.submitAssessment(id!, 'RELEASE', OK_VITALS, at(42))).outcome.result).toBe('PASS');
@@ -206,7 +206,7 @@ describe('更正與復原', () => {
     expect(all.find((a) => a.temp === 37.4)!.correctedFrom).toBe(wrong.id);
     await expect(A.correctAssessment(wrong.id, cool, at(24))).rejects.toThrow('已更正過');
   });
-  it('可派者更正後不符合 → 撤回；作業中者只更正紀錄並提醒', async () => {
+  it('可入室者更正後不符合 → 撤回；作業中者只更正紀錄並提醒', async () => {
     const [a, b] = await add(2);
     for (const id of [a!, b!]) await A.submitAssessment(id, 'ENTRY', OK_VITALS, at(0));
     await A.dispatchPersons([b!], at(1));

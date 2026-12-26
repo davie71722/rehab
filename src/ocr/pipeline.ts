@@ -6,7 +6,7 @@ export interface Pixels { data: Uint8ClampedArray | Uint8Array; width: number; h
 export interface Tensor { data: Float32Array; dims: readonly number[] }
 export type Run = (input: Tensor) => Promise<Tensor>;
 export interface Models { det: Run; rec: Run; dict: readonly string[] }
-export interface Line { text: string; score: number; /** 字高（像素） */ size: number; x: number; y: number }
+export interface Line { text: string; score: number; /** 字高（像素） */ size: number; w: number; x: number; y: number }
 
 const DET_SIDE = 736;
 const DET_THRESH = 0.3;
@@ -181,20 +181,101 @@ async function recognise(m: Models, src: Pixels, w: number, map: (x: number, y: 
   return { text: text.trim(), score: n ? sum / n : 0 };
 }
 
-export async function readText(img: Pixels, m: Models): Promise<Line[]> {
-  const gain = gainOf(img);
-  const scale = Math.min(1, DET_SIDE / Math.min(img.width, img.height));
+/** 儀器上的大字間距寬，常被切成一字一框：同高、同列、靠得近的框併成一個 */
+function joinRow(boxes: Box[]): Box[] {
+  const list = [...boxes];
+  for (let again = true; again;) {
+    again = false;
+    outer: for (let i = 0; i < list.length; i++) for (let j = 0; j < list.length; j++) {
+      const [a, b] = [list[i]!, list[j]!];
+      if (i === j || Math.min(a.h, b.h) < 0.7 * Math.max(a.h, b.h)) continue;
+      const u = a.w > b.w ? a.ux : b.ux;
+      const dx = (b.c[0] - a.c[0]) * u[0] + (b.c[1] - a.c[1]) * u[1];
+      const dy = -(b.c[0] - a.c[0]) * u[1] + (b.c[1] - a.c[1]) * u[0];
+      const h = Math.max(a.h, b.h);
+      const gap = dx - (a.w + b.w) / 2;
+      // 至少一邊是單一個字的寬度才併，避免把兩個數值黏在一起
+      if (dx <= 0 || Math.abs(dy) > h * 0.25 || gap > h * 0.35 || Math.min(a.w, b.w) > h * 1.05) continue;
+      const w = dx + (a.w + b.w) / 2;
+      const s = w / 2 - a.w / 2;
+      list[i] = { c: [a.c[0] + s * u[0] - (dy / 2) * u[1], a.c[1] + s * u[1] + (dy / 2) * u[0]], ux: u, w, h };
+      list.splice(j, 1);
+      again = true;
+      break outer;
+    }
+  }
+  return list;
+}
+
+/** 並排的兩個大數字（血氧、脈搏）被框成一個時，從中間的大空隙切開 */
+function splitGap(img: Pixels, b: Box, gain: number): Box[] {
+  if (b.w < b.h * 2) return [b];
+  const H = 24;
+  const W = Math.round((b.w / b.h) * H);
+  const at = (x: number, y: number): Pt => {
+    const [s, t] = [(x / W - 0.5) * b.w, (y / H - 0.5) * b.h];
+    return [b.c[0] + s * b.ux[0] - t * b.ux[1], b.c[1] + s * b.ux[1] + t * b.ux[0]];
+  };
+  const px = sample(img, W, H, at, W, gain);
+  // 直行的筆畫量：同一直行內的最大亮度變化
+  const ink = Array.from({ length: W }, (_, x) => {
+    let [lo, hi] = [1, -1];
+    for (let y = 3; y < H - 3; y++) { const v = px[W * H + y * W + x]!; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    return hi - lo;
+  });
+  const cut = Math.max(...ink) * 0.35;
+  let best = { from: 0, len: 0 };
+  for (let x = 0, from = -1; x <= W; x++) {
+    if (x < W && ink[x]! < cut) { if (from < 0) from = x; continue; }
+    if (from > H * 0.5 && x < W - H * 0.5 && x - from > best.len) best = { from, len: x - from };
+    from = -1;
+  }
+  if (best.len < H * 0.6) return [b];
+  const part = (x0: number, x1: number): Box => ({ ...b, c: at((x0 + x1) / 2, H / 2), w: ((x1 - x0) / W) * b.w });
+  const pad = Math.min(H * 0.2, best.len / 2);
+  return [part(0, best.from + pad), part(best.from + best.len - pad, W)];
+}
+
+/** 找出文字框（座標為原圖像素） */
+async function detect(img: Pixels, m: Models, gain: number, side: number): Promise<Box[]> {
+  const scale = Math.min(1, side / Math.min(img.width, img.height));
   const W = Math.max(32, Math.round((img.width * scale) / 32) * 32);
   const H = Math.max(32, Math.round((img.height * scale) / 32) * 32);
   const [fx, fy] = [img.width / W, img.height / H];
   const prob = await m.det({ data: sample(img, W, H, (x, y) => [x * fx, y * fy], W, gain), dims: [1, 3, H, W] });
+  return boxesFrom(prob.data, W, H).map((b) => ({ ...b, c: [b.c[0] * fx, b.c[1] * fy], w: b.w * fx, h: b.h * fy }));
+}
+
+/** 很大的數字在原尺寸會漏掉或只找到半個，縮小再找一次來補 */
+function mergeScales(fine: Box[], coarse: Box[]): Box[] {
+  let out = [...fine];
+  for (const b of coarse) {
+    const inside = out.filter((a) => {
+      const [dx, dy] = [a.c[0] - b.c[0], a.c[1] - b.c[1]];
+      return Math.abs(dx * b.ux[0] + dy * b.ux[1]) < b.w / 2 && Math.abs(-dx * b.ux[1] + dy * b.ux[0]) < b.h / 2;
+    });
+    const big = inside.filter((a) => a.h > b.h * 0.6);
+    if (inside.length && !big.length) continue; // 只是把幾行小字框在一起
+    if (big.length && b.w < big.reduce((s, a) => s + a.w, 0) * 1.25) continue;
+    out = [...out.filter((a) => !big.includes(a)), b];
+  }
+  return out;
+}
+
+export async function readText(img: Pixels, m: Models, device = false): Promise<Line[]> {
+  const gain = gainOf(img);
   const lines: Line[] = [];
-  for (const b of boxesFrom(prob.data, W, H)) {
-    const c: Pt = [b.c[0] * fx, b.c[1] * fy];
-    const [w, h] = [b.w * fx, b.h * fy];
+  const found = device
+    ? mergeScales(
+        mergeScales(joinRow(await detect(img, m, gain, DET_SIDE)), joinRow(await detect(img, m, gain, DET_SIDE / 2))),
+        joinRow(await detect(img, m, gain, DET_SIDE / 3.3)),
+      ).flatMap((b) => splitGap(img, b, gain))
+    : await detect(img, m, gain, DET_SIDE);
+  for (const b of found) {
+    const { c, w, h } = b;
     const [u, v]: [Pt, Pt] = [b.ux, [-b.ux[1], b.ux[0]]];
     const at = (s: number, t: number): Pt => [c[0] + (s - w / 2) * u[0] + (t - h / 2) * v[0], c[1] + (s - w / 2) * u[1] + (t - h / 2) * v[1]];
-    const vertical = h / w >= VERTICAL;
+    const vertical = !device && h / w >= VERTICAL;
     let r: { text: string; score: number };
     if (vertical) {
       r = { text: '', score: 0 };
@@ -226,7 +307,7 @@ export async function readText(img: Pixels, m: Models): Promise<Line[]> {
       const s = h / REC_H;
       r = await recognise(m, img, w / s, (x, y) => at(x * s, y * s), gain);
     }
-    if (r.text && r.score >= MIN_TEXT) lines.push({ ...r, size: vertical ? w : h, x: c[0], y: c[1] });
+    if (r.text && r.score >= MIN_TEXT) lines.push({ ...r, size: vertical ? w : h, w, x: c[0], y: c[1] });
   }
   return lines.sort((a, b) => a.y - b.y || a.x - b.x);
 }

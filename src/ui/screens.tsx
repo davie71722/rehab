@@ -8,21 +8,19 @@ import type { Alert } from '../engine/alerts';
 import { assessQueue, byUrgency, dispatchList, teamsOf, effectiveAssessments, type PersonInfo } from '../engine/people';
 import { COOL_DOWN_TIP, hydrationText, protocolTable, STATUS_LABEL } from '../engine/text';
 import { clock, elapsed, hhmm, MIN, wholeMin } from '../engine/time';
-import { INCIDENT_TYPES, type CoolingMethod, type IncidentType, type Status } from '../engine/types';
+import { type CoolingMethod, type IncidentType, type Status } from '../engine/types';
 import { heatLoad } from '../engine/heat';
-import { lineShareUrl, missingStaff, reportText, supplyInfos } from '../engine/logistics';
-import { placeFace, rehabPlace } from '../engine/site';
+import { lineShareUrl, reportText } from '../engine/logistics';
 import { OCR_MB, prepareOcr, useOcr } from '../ocr/client';
-import { IdentityFields } from './camera';
-import { JoinField } from './sync';
+import { IdentityFields } from './gate';
 import { AssessmentLine, Gone } from './assess';
 import { display, FIELD_LABEL, parse } from './form';
 import { useApp } from './context';
 import { beep, copyText, unlockAudio, type View } from './hooks';
-import { envText, Face, HeatTag, Keypad, matches, RolePicker, SearchBox, StatusChip, SYMBOL, timerOf, Title, UnitPicker } from './parts';
+import { Face, HeatTag, Keypad, matches, RolePicker, SearchBox, StatusChip, timerOf, Title, UnitPicker } from './parts';
 
-const needsDecon = (types: IncidentType[]) => types.includes('化學') || types.includes('工廠');
-const Decon = () => {
+export const needsDecon = (types: IncidentType[]) => types.includes('化學') || types.includes('工廠');
+export const Decon = () => {
   const { snap } = useApp();
   return needsDecon(snap.incident.type) ? (
     <div className="panel warn"><b>工廠或化學火災：人員先除污，再進脫裝區與 Rehab 站。</b></div>
@@ -35,99 +33,42 @@ const ALERT_VIEW: Record<Exclude<Alert['kind'], 'EMERGENCY'>, View> = {
   COOLING_OVERDUE: { v: 'people', status: 'COOLING' },
   MEDICAL_OVERDUE: { v: 'people', status: 'MEDICAL' },
   NON_ENTRY_OVERDUE: { v: 'people' },
-  ASSESS_DUE: { v: 'assessFlow' },
+  ASSESS_DUE: { v: 'check', queue: true },
   SUPPLY_RED: { v: 'supply' },
   SUPPLY_LOW: { v: 'supply' },
   STATION_REVIEW: { v: 'site' },
 };
 
-export function Home({ alerts, alarm }: { alerts: Alert[]; alarm: React.ReactNode }) {
-  const { people, snap, now, go, openEmergency, wake } = useApp();
-  const env = snap.envs.at(-1);
-  const lack = missingStaff(snap.station).length;
-  const short = supplyInfos(snap, now, P).filter((i) => i.minutesLeft !== undefined).sort((a, b) => a.minutesLeft! - b.minutesLeft!)[0];
-  const ready = dispatchList(people, now);
-  const count = (s: Status) => people.filter((i) => i.status === s).length;
-  const arrived = count('ARRIVED');
-  const toAssess = assessQueue(people).length;
-  const tiles: Status[] = ['WORKING', 'ARRIVED', 'COOLING', 'RESTING', 'MEDICAL', 'UNASSESSED'];
+export function Alerts({ alerts, alarm }: { alerts: Alert[]; alarm: React.ReactNode }) {
+  const { go, openEmergency } = useApp();
+  if (!alerts.length && !alarm) return null;
   return (
-    <div className="page">
-      {(alerts.length > 0 || alarm) && (
-        <section className="stack" aria-label="警示">
-          {alerts.map((a) => (
-            <button
-              key={a.kind} type="button" className={`alert ${a.loud ? 'crit' : 'warn'}`} data-kind={a.kind}
-              onClick={() => (a.kind === 'EMERGENCY' ? openEmergency(a.personIds[0]!) : go(ALERT_VIEW[a.kind]))}
-            >{a.text}</button>
-          ))}
-          {alarm}
-        </section>
-      )}
-      <div className="cols">
-        <div className="stack">
-          <button type="button" className="ready" onClick={() => go({ v: 'dispatch' })} data-testid="ready">
-            <span><b style={{ fontSize: 22 }}>可派</b><br />看名單與派入</span>
-            <span><span className="n">{ready.length}</span> 人</span>
-          </button>
-          <div className="grid3">
-            <button type="button" className="btn primary" disabled={!count('WORKING')} onClick={() => go({ v: 'arrive' })}>整梯次到站</button>
-            <button type="button" className="btn primary" disabled={!arrived} onClick={() => go({ v: 'screen' })}>快篩 {arrived} 人</button>
-            <button type="button" className="btn primary" disabled={!toAssess} onClick={() => go({ v: 'assessFlow' })}>評估 {toAssess} 人</button>
-          </div>
-          <div className="grid2">
-            <button type="button" className="btn" onClick={() => go({ v: 'camera' })}>拍頭盔建檔</button>
-            <button type="button" className="btn" onClick={() => go({ v: 'grid' })}>生命徵象表</button>
-            <button type="button" className="btn" onClick={() => go({ v: 'add' })}>人員建檔</button>
-            <button type="button" className="btn" onClick={() => go({ v: 'report' })}>回報指揮官</button>
-          </div>
-          <div className="grid2">
-            <button type="button" className="count" onClick={() => go({ v: 'site' })} data-testid="home-site">
-              <b>{rehabPlace(snap.station)}</b><br />
-              {placeFace(snap.station, 'rehab') || snap.station?.marks.rehab ? (lack ? `人員缺 ${lack} 項` : '人員已配置') : '尚未設定位置'}
-            </button>
-            <button type="button" className="count" onClick={() => go({ v: 'supply' })} data-testid="home-supply">
-              <b>{short ? `${short.item.id}約剩 ${Math.floor(short.minutesLeft!)} 分` : '物資尚未盤點'}</b><br />
-              {short?.estimated ? '估算' : '看物資與叫補'}
-            </button>
-          </div>
-          <button type="button" className="btn quiet block" onClick={() => go({ v: 'env' })} data-testid="env">
-            {env ? `${hhmm(env.at)} ${envText(env)}` : '輸入氣溫與濕度，評估不適程度'}
-            {env && now >= env.at + P.heat.refreshMin * MIN && <b><br />超過 {P.heat.refreshMin} 分鐘，請更新</b>}
-          </button>
-          {people.length === 0 && (
-            <div className="panel info"><b>先建檔。</b>所有到場人員都要建檔，包含司機、幕僚與前進指揮所。</div>
-          )}
-          {wake === 'unsupported' && (
-            <div className="panel info">此裝置無法自動保持螢幕開啟，請到系統設定把螢幕鎖定時間調到最長。</div>
-          )}
-        </div>
-        <div className="grid2">
-          {tiles.map((s) => (
-            <button key={s} type="button" className="count" onClick={() => go({ v: 'people', status: s })} data-status={s}>
-              <span><span aria-hidden>{SYMBOL[s]}</span> {STATUS_LABEL[s]}</span><br />
-              <span className="big">{count(s)}</span> 人
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
+    <section className="stack" aria-label="警示">
+      {alerts.map((a) => (
+        <button
+          key={a.kind} type="button" className={`alert ${a.loud ? 'crit' : 'warn'}`} data-kind={a.kind}
+          onClick={() => (a.kind === 'EMERGENCY' ? openEmergency(a.personIds[0]!) : go(ALERT_VIEW[a.kind]))}
+        >{a.text}</button>
+      ))}
+      {alarm}
+    </section>
   );
 }
 
-function NextStep({ i }: { i: PersonInfo }) {
+/** 每種狀態的下一步，名單與個人頁共用 */
+export function NextStep({ i }: { i: PersonInfo }) {
   const { go, run, openEmergency } = useApp();
   const { id, code } = i.person;
   const b = (label: string, onClick: () => void, primary = true) => (
     <button type="button" className={`btn ${primary ? 'primary' : ''}`} onClick={onClick}>{label}</button>
   );
   switch (i.status) {
-    case 'UNASSESSED': return b('評估', () => go({ v: 'assess', id }));
-    case 'READY': return b('派入', () => void run(() => act.dispatchPersons([id]), `${code} 已派入`), false);
+    case 'UNASSESSED': return b('量測', () => go({ v: 'check', id }), i.person.recheckAt === undefined || i.overdue);
+    case 'READY': return b('入室', () => void run(() => act.dispatchPersons([id]), `${code} 已入室`));
     case 'WORKING': return b('到站', async () => { if (await run(() => act.arrivePersons([id]), `${code} 到站`)) go({ v: 'screen', first: id }); });
     case 'ARRIVED': return b('快篩', () => go({ v: 'screen', first: id }));
     case 'COOLING': return b('重測', () => go({ v: 'recheck', id }));
-    case 'RESTING': return b('放行評估', () => go({ v: 'assess', id }));
+    case 'RESTING': return b('量測', () => go({ v: 'check', id }), i.overdue);
     case 'MEDICAL': if (i.overdue) return b('監測', () => go({ v: 'observe', id })); return b('評估結果', () => go({ v: 'person', id }));
     case 'EMERGENCY': return <button type="button" className="btn danger" onClick={() => openEmergency(id)}>開啟流程</button>;
     case 'OUT': return null;
@@ -143,7 +84,7 @@ function PersonCard({ i }: { i: PersonInfo }) {
         <Face id={i.person.id} code={i.person.code} />
         <span className="code">{i.person.code}</span>{i.person.name && <b>{i.person.name} </b>}<StatusChip status={i.status} />
         <br />
-        <b className="num" style={{ fontSize: 24 }}>{t.value}</b> <span className="muted">{t.label}</span>
+        <b className="num" style={{ fontSize: '1.5rem' }}>{t.value}</b> <span className="muted">{t.label}</span>
         <br />
         <span className="muted">{i.person.team ? `第 ${i.person.team} 組　` : ''}已完成 {i.completedRounds} 輪　{i.person.role}</span>
         {i.person.unsure && <><br /><span className="tag">姓名請確認</span></>}
@@ -158,45 +99,50 @@ function PersonCard({ i }: { i: PersonInfo }) {
   );
 }
 
-export function People({ status }: { status?: string }) {
+export function People({ status, alerts, alarm }: { status?: string; alerts: Alert[]; alarm: React.ReactNode }) {
   const { people, go } = useApp();
   const [unit, setUnit] = useState('');
   const [q, setQ] = useState('');
   const [wall, setWall] = useState(false);
   const units = [...new Set(people.map((i) => i.person.unit))];
-  const statuses = (Object.keys(STATUS_LABEL) as Status[]).filter((s) => people.some((i) => i.status === s) || s === status);
+  const count = (s: Status) => people.filter((i) => i.status === s).length;
+  const statuses = (Object.keys(STATUS_LABEL) as Status[]).filter((s) => count(s) || s === status);
   const list = people.filter((i) => (!unit || i.person.unit === unit) && (!status || i.status === status) && matches(i, q)).sort(byUrgency);
+  const due = assessQueue(people).length;
   return (
     <div className="page">
-      <div className="row">
-        <h1 className="grow">人員 {people.length} 人</h1>
-        <button type="button" className="btn" onClick={() => go({ v: 'roster' })}>編組姓名</button>
-      </div>
+      <Alerts alerts={alerts} alarm={alarm} />
       <div className="grid3">
-        <button type="button" className="btn" onClick={() => go({ v: 'camera' })}>拍頭盔</button>
-        <button type="button" className="btn quiet" aria-pressed={wall} onClick={() => setWall(!wall)}>照片牆</button>
-        <button type="button" className="btn" onClick={() => go({ v: 'add' })}>建檔</button>
+        <button type="button" className="btn primary" disabled={!count('WORKING')} onClick={() => go({ v: 'arrive' })}>🚪 出火場</button>
+        <button type="button" className="btn primary" disabled={!count('ARRIVED')} onClick={() => go({ v: 'screen' })}>快篩 {count('ARRIVED')} 人</button>
+        <button type="button" className="btn primary" disabled={!due} onClick={() => go({ v: 'check', queue: true })}>量測 {due} 人</button>
       </div>
-      {people.length > 0 && <SearchBox value={q} onChange={setQ} />}
-      <div className="scroller" role="group" aria-label="狀態篩選">
-        <button type="button" className="btn quiet" aria-pressed={!status} onClick={() => go({ v: 'people' }, true)}>全部狀態</button>
-        {statuses.map((s) => (
-          <button key={s} type="button" className="btn quiet" aria-pressed={status === s} onClick={() => go({ v: 'people', status: s }, true)}>
-            {STATUS_LABEL[s]} {people.filter((i) => i.status === s).length}
-          </button>
-        ))}
-      </div>
-      {units.length > 1 && (
-        <div className="scroller" role="group" aria-label="分隊篩選">
-          <button type="button" className="btn quiet" aria-pressed={!unit} onClick={() => setUnit('')}>全部分隊</button>
-          {units.map((u) => <button key={u} type="button" className="btn quiet" aria-pressed={unit === u} onClick={() => setUnit(u)}>{u}</button>)}
+      <section className="card stack">
+        <h2>人員 {people.length} 人</h2>
+        <div className="scroller" role="group" aria-label="狀態篩選">
+          <button type="button" className="btn sm" aria-pressed={!status} onClick={() => go({ v: 'people' }, true)}>全部</button>
+          {statuses.map((s) => (
+            <button key={s} type="button" className="btn sm" data-status={s} aria-pressed={status === s} onClick={() => go({ v: 'people', status: s }, true)}>{STATUS_LABEL[s]} {count(s)}</button>
+          ))}
         </div>
-      )}
-      {list.length === 0 && <p className="muted">沒有符合的人員。</p>}
+        {units.length > 1 && (
+          <div className="scroller" role="group" aria-label="分隊篩選">
+            <button type="button" className="btn sm" aria-pressed={!unit} onClick={() => setUnit('')}>全部分隊</button>
+            {units.map((u) => <button key={u} type="button" className="btn sm" aria-pressed={unit === u} onClick={() => setUnit(u)}>{u}</button>)}
+          </div>
+        )}
+        {people.length > 0 && (
+          <div className="row nowrap">
+            <div className="grow"><SearchBox value={q} onChange={setQ} /></div>
+            <button type="button" className="btn sm" aria-pressed={wall} onClick={() => setWall(!wall)}>照片牆</button>
+          </div>
+        )}
+      </section>
+      {list.length === 0 && <div className="empty">沒有符合的人員</div>}
       {wall ? (
         <div className="wall" data-testid="wall">
           {list.map((i) => (
-            <button key={i.person.id} type="button" className="btn quiet" onClick={() => go({ v: 'person', id: i.person.id })}>
+            <button key={i.person.id} type="button" className="btn" onClick={() => go({ v: 'person', id: i.person.id })}>
               <Face id={i.person.id} code={i.person.code} large /><b>{i.person.code} {i.person.name}</b><StatusChip status={i.status} />
             </button>
           ))}
@@ -213,17 +159,17 @@ export function Dispatch() {
   const chosen = list.filter((i) => picked.includes(i.person.id)).map((i) => i.person.id);
   const toggle = (id: string) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   const teams = teamsOf(people).filter((t) => t.members.some((i) => i.status === 'READY'));
-  const text = `可派 ${list.length} 人：${list.map((i) => i.person.code).join('、')}`;
+  const text = `可入室 ${list.length} 人：${list.map((i) => i.person.code).join('、')}`;
   return (
     <div className="page">
-      <Title onBack={back}>可派 {list.length} 人</Title>
+      <Title onBack={back}>入室：可入室 {list.length} 人</Title>
       <p className="muted">依輪次少、累積作業短、休息長排序。評估後 {P.timing.readyValidMin} 分鐘內有效。</p>
       {list.length === 0 ? <p>目前沒有符合放行條件的人。</p> : (
         <button type="button" className="btn block" onClick={async () => notify((await copyText(text)) ? '已複製名單' : '無法複製')}>複製名單</button>
       )}
       {teams.length > 0 && (
         <section className="card stack">
-          <h2>整組派入</h2>
+          <h2>整組入室</h2>
           {teams.map((t) => {
             const wait = t.members.filter((i) => i.status !== 'READY');
             const ids = t.members.map((i) => i.person.id);
@@ -233,7 +179,7 @@ export function Dispatch() {
                 key={t.key} type="button" className="btn quiet" aria-pressed={on} disabled={!t.ready}
                 onClick={() => setPicked(on ? picked.filter((x) => !ids.includes(x)) : [...new Set([...picked, ...ids])])}
               >
-                {t.unit} 第 {t.no} 組 {t.members.length} 人{t.ready ? '，全員可派' : `，還差 ${wait.map((i) => `${i.person.code}（${STATUS_LABEL[i.status]}）`).join('、')}`}
+                {t.unit} 第 {t.no} 組 {t.members.length} 人{t.ready ? '，全員可入室' : `，還差 ${wait.map((i) => `${i.person.code}（${STATUS_LABEL[i.status]}）`).join('、')}`}
               </button>
             );
           })}
@@ -247,7 +193,7 @@ export function Dispatch() {
               <span className="box" aria-hidden>{on ? '✓' : ''}</span>
               <span>
                 <Face id={i.person.id} code={i.person.code} />
-                <b style={{ fontSize: 21 }}>{i.person.code} {i.person.name}</b>　{i.person.team ? `第 ${i.person.team} 組` : i.person.role}<br />
+                <b style={{ fontSize: '1.3125rem' }}>{i.person.code} {i.person.name}</b>　{i.person.team ? `第 ${i.person.team} 組` : i.person.role}<br />
                 {i.person.hadEmergency && <><b>曾熱急症，請留意</b><br /></>}
                 {i.completedRounds === 0
                   ? <b>首次進場，請留意</b>
@@ -262,8 +208,8 @@ export function Dispatch() {
         <div className="foot">
           <button
             type="button" className="btn primary block" disabled={!chosen.length}
-            onClick={async () => { if (await run(() => act.dispatchPersons(chosen), `已派入 ${chosen.length} 人`)) go({ v: 'home' }, true); }}
-          >{chosen.length ? `派入 ${chosen.length} 人` : '請選擇要派入的人'}</button>
+            onClick={async () => { if (await run(() => act.dispatchPersons(chosen), `已入室 ${chosen.length} 人`)) go({ v: 'home' }, true); }}
+          >{chosen.length ? `入室 ${chosen.length} 人` : '請選擇要入室的人'}</button>
         </div>
       )}
     </div>
@@ -282,7 +228,7 @@ export function Arrive() {
   const teams = [...new Set(list.map((i) => i.person.team ?? 0))].sort((a, b) => a - b);
   return (
     <div className="page">
-      <Title onBack={back}>整梯次到站</Title>
+      <Title onBack={back}>出火場，到 Rehab 站</Title>
       <Decon />
       {working.length === 0 && <p>目前沒有作業中的人。</p>}
       <div className="grid2" role="group" aria-label="分隊">
@@ -310,7 +256,7 @@ export function Arrive() {
               onClick={() => setOff(on ? [...off, i.person.id] : off.filter((x) => x !== i.person.id))}
             >
               <span className="box" aria-hidden>{on ? '✓' : ''}</span>
-              <span><Face id={i.person.id} code={i.person.code} /><b style={{ fontSize: 21 }}>{i.person.code}</b>　<span className="num">作業 {timerOf(i, now).value}</span></span>
+              <span><Face id={i.person.id} code={i.person.code} /><b style={{ fontSize: '1.3125rem' }}>{i.person.code}</b>　<span className="num">作業 {timerOf(i, now).value}</span></span>
             </button>
           );
         })}
@@ -356,7 +302,7 @@ export function EnvPage() {
       {h && (
         <div className="panel warn" data-testid="env-level">
           {h.applicable ? (
-            <><b style={{ fontSize: 24 }}>不適程度：{h.level}</b>{h.action && <p><b>{h.action}</b></p>}
+            <><b style={{ fontSize: '1.5rem' }}>不適程度：{h.level}</b>{h.action && <p><b>{h.action}</b></p>}
               <p>熱指數 {h.heatIndexC!.toFixed(1)}°C，加防護服{sun && '與日照'}修正後 {h.withGearC!.toFixed(1)}°C</p></>
           ) : <b>熱指數不適用。密閉空間與消防衣內仍可能過熱。</b>}
         </div>
@@ -476,7 +422,7 @@ export function PersonPage({ id }: { id: string }) {
       <div className="cols">
         <div className="stack">
           <section className="card stack">
-            <div className="row"><Face id={id} code={person.code} large /><button type="button" className="btn quiet" onClick={() => go({ v: 'camera', id })}>{photos[id] ? '重拍頭盔' : '拍頭盔'}</button></div>
+            <div className="row"><Face id={id} code={person.code} large /><button type="button" className="btn quiet" onClick={() => go({ v: 'rephoto', id })}>{photos[id] ? '重拍頭盔' : '拍頭盔'}</button></div>
             <div><span className="big">{t.value}</span> <span className="muted">{t.label}</span></div>
             <dl className="kv">
               <dt>分隊、類別</dt><dd>{person.unit}、{person.role}</dd>
@@ -485,7 +431,7 @@ export function PersonPage({ id }: { id: string }) {
             </dl>
             {person.hadEmergency && (
               <div className="panel red">
-                <b>曾熱急症{person.emergencyClearedAt ? `，${hhmm(person.emergencyClearedAt)} 解除` : status === 'OUT' ? '，已送醫，本案不可再派' : ''}</b>
+                <b>曾熱急症{person.emergencyClearedAt ? `，${hhmm(person.emergencyClearedAt)} 解除` : status === 'OUT' ? '，已送醫，本案不可再入室' : ''}</b>
               </div>
             )}
             {status === 'MEDICAL' ? (
@@ -518,7 +464,7 @@ export function PersonPage({ id }: { id: string }) {
               </details>
             )}
             {i.backfilled && <div className="panel warn"><b>開站前已在火場內，未經進場前評估。</b></div>}
-            {status === 'READY' && <button type="button" className="btn" onClick={() => go({ v: 'assess', id })}>重新評估</button>}
+            {status === 'READY' && <button type="button" className="btn" onClick={() => go({ v: 'check', id })}>重新量測</button>}
           </section>
           {status === 'COOLING' && (
             <section className="card stack">
@@ -553,7 +499,7 @@ export function PersonPage({ id }: { id: string }) {
             <ul>{history.map((a) => <AssessmentLine key={a.id} a={a} person={i} onCorrect={() => go({ v: 'correct', id: a.id })} />)}</ul>
           </section>
           <form className="card field" onSubmit={(e) => { e.preventDefault(); void run(() => act.setName(id, name), '姓名已更新'); }}>
-            <label htmlFor="name"><b>姓名（選填，只存在本機）</b></label>
+            <label htmlFor="name"><b>姓名</b></label>
             <input id="name" value={name} maxLength={20} autoComplete="off" onChange={(e) => setName(e.target.value)} />
             <button type="submit" className="btn" disabled={name.trim() === (person.name ?? '')}>儲存姓名</button>
           </form>
@@ -561,7 +507,7 @@ export function PersonPage({ id }: { id: string }) {
             <button
               type="button" className="btn quiet block"
               onClick={async () => {
-                if (await confirm({ title: `${person.code} 本案停止出勤？`, body: '確認後不再列入可派。', ok: '停止出勤' })) {
+                if (await confirm({ title: `${person.code} 本案停止出勤？`, body: '確認後不再列入可入室。', ok: '停止出勤' })) {
                   await run(() => act.markOut(id), `${person.code} 停止出勤`);
                 }
               }}
@@ -594,7 +540,7 @@ function RosterRow({ i }: { i: PersonInfo }) {
   const { id, code, team = 0, unsure } = i.person;
   return (
     <section className="card stack">
-      <div className="row"><Face id={id} code={code} large /><b style={{ fontSize: 21 }}>{code}</b>{unsure && <span className="tag">請確認</span>}</div>
+      <div className="row"><Face id={id} code={code} large /><b style={{ fontSize: '1.3125rem' }}>{code}</b>{unsure && <span className="tag">請確認</span>}</div>
       <IdentityFields p={i.person} />
       <div className="row">
         <span className="grow">{team ? `第 ${team} 組` : '未編組'}</span>
@@ -606,17 +552,39 @@ function RosterRow({ i }: { i: PersonInfo }) {
 }
 
 export function Report() {
-  const { snap, people, now, back, notify } = useApp();
+  const { snap, people, now, notify, go, run, confirm } = useApp();
   const text = reportText(snap, people, now, P);
+  const { incident } = snap;
+  const close = async () => {
+    const active = people.filter((i) => ['WORKING', 'EMERGENCY', 'COOLING', 'ARRIVED', 'MEDICAL'].includes(i.status)).length;
+    const ok = await confirm({
+      title: '確定結案？',
+      body: `${active ? `仍有 ${active} 人在作業、待篩檢、降溫或醫療中。` : ''}結案後無法再開啟此案。資料仍留在這台裝置，目前還不能匯出；照護紀錄依消防署指引應至少保存五年，請勿清除瀏覽器資料。`,
+      ok: '結案', danger: active > 0,
+    });
+    if (ok) { await run(() => act.closeIncident(incident.id)); go({ v: 'event' }, true); }
+  };
   return (
     <div className="page">
-      <Title onBack={back}>回報指揮官</Title>
-      <pre className="card" data-testid="report">{text}</pre>
-      <p className="muted">只含代號與人數，不含姓名和生命徵象。</p>
-      <div className="foot">
-        <a className="btn primary block" href={lineShareUrl(text)} target="_blank" rel="noopener noreferrer">用 LINE 回報</a>
-        <button type="button" className="btn block" onClick={async () => notify((await copyText(text)) ? '已複製回報' : '無法複製')}>複製文字</button>
-      </div>
+      <section className="card stack">
+        <h2>📋 回報指揮官</h2>
+        <pre className="report" data-testid="report">{text}</pre>
+        <p className="muted">只含代號與人數，不含姓名和生命徵象。</p>
+        <div className="grid2">
+          <button type="button" className="btn primary" onClick={async () => notify((await copyText(text)) ? '已複製回報' : '無法複製')}>📋 複製</button>
+          <a className="btn line" href={lineShareUrl(text)} target="_blank" rel="noopener noreferrer">LINE 回報</a>
+        </div>
+      </section>
+      <section className="card stack">
+        <h2>🔗 交接、多人同步</h2>
+        <p className="muted">掃 QR Code，讓其他手機、平板看到同一個案件。</p>
+        <button type="button" className="btn block" onClick={() => go({ v: 'sync' })}>多裝置同步</button>
+      </section>
+      <section className="card stack">
+        <h2>🏁 結束</h2>
+        <button type="button" className="btn block" onClick={() => go({ v: 'log' })}>事件紀錄</button>
+        <button type="button" className="btn danger soft block" onClick={close}>案件結束</button>
+      </section>
     </div>
   );
 }
@@ -632,114 +600,47 @@ export function Log() {
   );
   return (
     <div className="page">
-      <Title onBack={() => go({ v: 'settings' })}>事件紀錄</Title>
+      <Title onBack={() => go({ v: 'report' })}>事件紀錄</Title>
       <p className="muted">只新增，不能修改或刪除。只存在這台裝置。</p>
       <ul className="card log">
-        {events?.slice(0, limit).map((e) => <li key={e.id}><b className="num">{hhmm(e.at)}</b><span>{e.action}</span></li>)}
+        {events?.slice(0, limit).map((e) => <li key={e.id}><b className="num">{hhmm(e.at)}</b><span>{e.action}{e.by && <small className="muted"> {e.by}</small>}</span></li>)}
       </ul>
       {events && events.length > limit && <button type="button" className="btn" onClick={() => setLimit(limit + PAGE_SIZE)}>顯示更早的紀錄</button>}
     </div>
   );
 }
 
-export function Settings() {
-  const { snap, wake, go, run, confirm, people } = useApp();
+/** 進階設定：螢幕、文字辨識、警報與判定數值 */
+export function AdvancedSettings() {
+  const { wake } = useApp();
   const persisted = useLiveQuery(async () => (await navigator.storage?.persisted?.()) ?? false);
-  const { incident } = snap;
   const ocr = useOcr();
   const wakeText = { on: '已保持開啟', off: '未啟用，點一下畫面會再試', unsupported: '此裝置不支援，請調整系統的螢幕鎖定時間' }[wake];
   return (
-    <div className="page">
-      <h1>更多</h1>
-      <button type="button" className="btn block" onClick={() => go({ v: 'log' })}>事件紀錄</button>
-      <button type="button" className="btn block" onClick={() => go({ v: 'sync' })}>多裝置同步</button>
-      <div className="panel warn"><b>請保持畫面開啟。</b>切到背景或鎖定螢幕時，無法保證會發出警報；計時不受影響。</div>
-      <div className="cols">
-        <div className="stack">
-          <section className="card stack">
-            <h2>案件</h2>
-            <dl className="kv">
-              <dt>名稱</dt><dd>{incident.name}</dd>
-              <dt>地點</dt><dd>{incident.location || '未填'}</dd>
-              <dt>類型</dt><dd>{incident.type.join('、') || '未填'}</dd>
-              <dt>Rehab 指揮官</dt><dd>{incident.commander || '未填'}</dd>
-              <dt>開案</dt><dd>{hhmm(incident.startedAt)}</dd>
-            </dl>
-            <button type="button" className="btn" onClick={() => go({ v: 'incident' })}>修改案件資料</button>
-            <button
-              type="button" className="btn quiet"
-              onClick={async () => {
-                const active = people.filter((i) => ['WORKING', 'EMERGENCY', 'COOLING', 'ARRIVED', 'MEDICAL'].includes(i.status)).length;
-                const ok = await confirm({
-                  title: '確定結案？',
-                  body: `${active ? `仍有 ${active} 人在作業、待篩檢、降溫或醫療中。` : ''}結案後無法再開啟此案。資料仍留在這台裝置，目前還不能匯出；照護紀錄依消防署指引應至少保存五年，請勿清除瀏覽器資料。`,
-                  ok: '結案', danger: active > 0,
-                });
-                if (ok) { await run(() => act.closeIncident(incident.id)); go({ v: 'home' }, true); }
-              }}
-            >結案</button>
-          </section>
-          <section className="card stack">
-            <h2>裝置</h2>
-            <dl className="kv">
-              <dt>螢幕</dt><dd>{wakeText}</dd>
-              <dt>連線</dt><dd>底圖把所看的位置送給國土測繪中心，搜尋地址送給 OpenStreetMap。人員資料只有開啟同步時才送出，且先加密。</dd>
-              <dt>本機儲存</dt><dd>{persisted ? '已設為持久保存' : '瀏覽器未保證持久保存，建議安裝到主畫面'}</dd>
-            </dl>
-            <div className="panel info stack">
-              <span><b>頭盔文字辨識：</b>{ocr.status === 'ready' ? '已可離線使用' : ocr.status === 'loading' ? `準備中 ${ocr.percent}%` : `第一次使用會下載約 ${OCR_MB} MB。請在有 Wi-Fi 時先下載，火場沒有網路也能用。`}</span>
-              {ocr.status !== 'ready' && <button type="button" className="btn" disabled={ocr.status === 'loading'} onClick={prepareOcr}>{ocr.status === 'failed' ? '下載失敗，再試一次' : '先下載文字辨識'}</button>}
-              <span>照片只在這台裝置上辨識，不會送到外面的辨識服務。</span>
-            </div>
-            <button type="button" className="btn" onClick={() => { unlockAudio(); setTimeout(beep, 100); }}>測試警報聲與震動</button>
-          </section>
+    <details className="card">
+      <summary>⚙ 進階設定</summary>
+      <div className="stack">
+        <div className="panel info stack">
+          <span><b>文字辨識（頭盔、監視器）：</b>{ocr.status === 'ready' ? '已可離線使用' : ocr.status === 'loading' ? `準備中 ${ocr.percent}%` : `第一次使用會下載約 ${OCR_MB} MB。請在有 Wi-Fi 時先下載，之後離線可用。`}</span>
+          {ocr.status !== 'ready' && <button type="button" className="btn" disabled={ocr.status === 'loading'} onClick={prepareOcr}>{ocr.status === 'failed' ? '下載失敗，再試一次' : '先下載文字辨識'}</button>}
+          <span>照片只在這台裝置上辨識，不會送到外面的辨識服務。</span>
         </div>
-        <section className="card stack">
-          <h2>規則切點（{P.version}，{P.approved ? '已核定' : '未經核定'}）</h2>
-          {protocolTable(P).map((g) => (
-            <div key={g.group}>
-              <h3>{g.group}</h3>
-              <dl className="kv">{g.rows.map(([k, v]) => [<dt key={k}>{k}</dt>, <dd key={`${k}v`}>{v}</dd>])}</dl>
-            </div>
-          ))}
-        </section>
+        <button type="button" className="btn" onClick={() => { unlockAudio(); setTimeout(beep, 100); }}>🔔 測試警報聲與震動</button>
+        <div className="panel warn"><b>請保持畫面開啟。</b>切到背景或鎖定螢幕時，無法保證會發出警報；計時不受影響。</div>
+        <dl className="kv">
+          <dt>螢幕</dt><dd>{wakeText}</dd>
+          <dt>連線</dt><dd>底圖把所看的位置送給國土測繪中心；搜尋地點與查地址送給 Google。人員資料只有開啟同步時才送出，且先加密。</dd>
+          <dt>本機儲存</dt><dd>{persisted ? '已設為持久保存' : '瀏覽器未保證持久保存，建議安裝到主畫面'}</dd>
+        </dl>
+        <h3>判定數值（{P.version}，{P.approved ? '已核定' : '未經核定'}）</h3>
+        {protocolTable(P).map((g) => (
+          <div key={g.group}>
+            <h3>{g.group}</h3>
+            <dl className="kv">{g.rows.map(([k, v]) => [<dt key={k}>{k}</dt>, <dd key={`${k}v`}>{v}</dd>])}</dl>
+          </div>
+        ))}
       </div>
-    </div>
-  );
-}
-
-export function IncidentForm({ initial, onSubmit, onBack }: {
-  initial?: act.IncidentInput; onSubmit: (v: act.IncidentInput) => void; onBack?: () => void;
-}) {
-  const [v, setV] = useState<act.IncidentInput>(initial ?? { name: '', location: '', type: [], commander: '' });
-  const [paste, setPaste] = useState('');
-  const text = (k: 'name' | 'location' | 'commander', label: string) => (
-    <label className="field">{label}
-      <input value={v[k]} maxLength={40} autoComplete="off" onChange={(e) => setV({ ...v, [k]: e.target.value })} />
-    </label>
-  );
-  return (
-    <form
-      className="page"
-      onSubmit={(e) => { e.preventDefault(); onSubmit({ ...v, name: v.name.trim() || defaultIncidentName() }); }}
-    >
-      <Title onBack={onBack}>{initial ? '修改案件資料' : '開案'}</Title>
-      <section className="card stack">{text('name', '案件名稱（可稍後再填）')}{text('location', '地點')}{text('commander', 'Rehab 指揮官')}</section>
-      <section className="card stack">
-        <h2>火災類型（可複選）</h2>
-        <div className="grid3">
-          {INCIDENT_TYPES.map((t) => (
-            <button
-              key={t} type="button" className="btn quiet" aria-pressed={v.type.includes(t)}
-              onClick={() => setV({ ...v, type: v.type.includes(t) ? v.type.filter((x) => x !== t) : [...v.type, t] })}
-            >{t}</button>
-          ))}
-        </div>
-        {needsDecon(v.type) && <div className="panel warn"><b>人員先除污，再進脫裝區與 Rehab 站。</b></div>}
-      </section>
-      {!initial && <section className="card stack"><JoinField value={paste} onChange={setPaste} /></section>}
-      <div className="foot"><button type="submit" className="btn primary block">{initial ? '儲存' : '開始'}</button></div>
-    </form>
+    </details>
   );
 }
 

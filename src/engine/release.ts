@@ -108,7 +108,7 @@ export function evaluateRelease(v: Vitals, ctx: ReleaseContext, p: Protocol): Re
     ...failed.map((i) => `${i.label} ${i.value}（須 ${i.criterion}）`),
     ...missing.map((i) => `缺少${i.label}`),
   ];
-  if (ctx.locked) reasons.unshift('熱急症未解除或已送醫，不可派');
+  if (ctx.locked) reasons.unshift('熱急症未解除或已送醫，不可入室');
   return {
     passed: !ctx.locked && failed.length === 0 && missing.length === 0,
     items,

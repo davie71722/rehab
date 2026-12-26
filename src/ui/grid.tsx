@@ -7,20 +7,16 @@ import { assess, isLocked, priorOf, type AssessOutcome } from '../engine/assess'
 import { assessQueue, effectiveAssessments, prevHrOf, type PersonInfo } from '../engine/people';
 import { restRounds } from '../engine/release';
 import { STATUS_LABEL } from '../engine/text';
-import { hhmm, MIN } from '../engine/time';
+import { hhmm } from '../engine/time';
 import type { TempMethod, Vitals } from '../engine/types';
 import { SYMPTOM_GROUPS } from './assess';
 import { useApp } from './context';
-import { display, FIELD_LABEL, isFull, lastMethod, parse, rememberMethod, type Digits, type VitalField } from './form';
+import { dropDraft, getDraft, setDraft, type Draft } from './drafts';
+import { display, FIELD_LABEL, isFull, lastMethod, parse, rememberMethod, type VitalField } from './form';
 import { Face, Keypad, MethodPicker, SymptomPicker, Title } from './parts';
 
 const COLS: VitalField[] = ['temp', 'hr', 'sbp', 'dbp', 'spo2', 'rr'];
-interface Draft { mental?: boolean; digits: Digits; symptoms?: string[]; hydrated?: boolean; medicOk?: boolean; at: number }
 type Cell = { id: string; col: VitalField | 'symptoms' };
-
-/** 被打斷時保留填到一半的內容；放太久的量測值不沿用 */
-const drafts = new Map<string, Draft>();
-const alive = (d?: Draft) => (d && Date.now() - d.at < P.ui.draftKeepMin * MIN ? d : undefined);
 
 /** 是 → 否 → 清空 */
 const cycle = (v?: boolean) => (v === undefined ? true : v ? false : undefined);
@@ -49,9 +45,14 @@ export function VitalsGrid() {
   const rows = ids.map((id) => people.find((i) => i.person.id === id)).filter((i): i is PersonInfo => Boolean(i))
     .filter((i) => results[i.person.id] || ['UNASSESSED', 'RESTING'].includes(i.status));
 
-  const draft = (id: string): Draft => alive(drafts.get(id)) ?? { digits: {}, at: Date.now() };
-  const edit = (id: string, patch: Partial<Draft>) => { drafts.set(id, { ...draft(id), ...patch, at: Date.now() }); redraw((n) => n + 1); };
-  const open = (c?: Cell) => { setCell(c); fresh.current = true; };
+  const draft = (id: string): Draft => getDraft(id) ?? { digits: {}, at: Date.now() };
+  const edit = (id: string, patch: Partial<Draft>) => { setDraft(id, { ...draft(id), ...patch }); redraw((n) => n + 1); };
+  const open = (c?: Cell) => {
+    setCell(c);
+    fresh.current = true;
+    const left = c && draft(c.id).unseen;
+    if (c && left?.length) edit(c.id, { unseen: left.filter((x) => x !== c.col) });
+  };
 
   const vitalsOf = (id: string): Vitals => {
     const d = draft(id);
@@ -72,8 +73,8 @@ export function VitalsGrid() {
     rememberMethod(method);
     const r = await run(() => submitAssessment(id, kindOf(i), vitalsOf(id)));
     if (!r || r.outcome.result === 'INCOMPLETE') return false;
-    drafts.delete(id);
-    const text = r.outcome.result === 'PASS' ? '✓ 可派' : r.outcome.toStatus === i.status ? `✕ ${hhmm(r.outcome.patch.recheckAt ?? now)} 重測` : `→ ${STATUS_LABEL[r.outcome.toStatus]}`;
+    dropDraft(id);
+    const text = r.outcome.result === 'PASS' ? '✓ 可入室' : r.outcome.toStatus === i.status ? `✕ ${hhmm(r.outcome.patch.recheckAt ?? now)} 重測` : `→ ${STATUS_LABEL[r.outcome.toStatus]}`;
     setResults((x) => ({ ...x, [id]: text }));
     if (r.outcome.result === 'RED') openEmergency(id);
     else notify(`${code} ${text}`, r.events);
@@ -81,7 +82,7 @@ export function VitalsGrid() {
   };
 
   const pending = rows.filter((i) => !results[i.person.id]);
-  const passing = pending.filter((i) => outcomeOf(i).result === 'PASS');
+  const passing = pending.filter((i) => outcomeOf(i).result === 'PASS' && !draft(i.person.id).unseen?.length);
   const type = (value: string) => {
     const { id, col } = cell as { id: string; col: VitalField };
     const old = draft(id).digits[col] ?? '';
@@ -137,7 +138,7 @@ export function VitalsGrid() {
                 <b>{value === undefined ? '—' : value ? yes : no}</b>
               </button>
             );
-            const label = o.result === 'RED' ? '紅色流程' : o.result === 'PASS' ? '確認可派' : o.forced ? `轉${STATUS_LABEL[o.toStatus]}`
+            const label = o.result === 'RED' ? '紅色流程' : o.result === 'PASS' ? '確認可入室' : o.forced ? `轉${STATUS_LABEL[o.toStatus]}`
               : o.result === 'INCOMPLETE' ? (o.release?.failed.length ? `休息未滿` : `缺 ${o.release?.missing.length} 項`) : o.toStatus === 'MEDICAL' ? '轉醫療評估' : '記錄不符合';
             return (
               <div className={`tr ${done ? 'done' : ''}`} role="row" key={id} data-row={code}>
@@ -147,7 +148,7 @@ export function VitalsGrid() {
                   <button
                     key={c} type="button" data-cell={`${id}:${c}`} aria-label={`${code} ${FIELD_LABEL[c]}`} disabled={Boolean(done)}
                     aria-pressed={cell?.id === id && cell.col === c}
-                    className={`cell ${isBad(c) || (c === 'temp' && forcedTemp) || (d.digits[c] && v[c] === undefined && cell?.col !== c) ? 'bad' : ''}`}
+                    className={`cell ${isBad(c) || (c === 'temp' && forcedTemp) || (d.digits[c] && v[c] === undefined && cell?.col !== c) || d.unseen?.includes(c) ? 'bad' : ''}`}
                     onClick={() => open({ id, col: c })}
                   >
                     <b>{display(c, d.digits[c])}</b>
@@ -160,7 +161,7 @@ export function VitalsGrid() {
                 {tri('補水', d.hydrated, '已補', '未補', (b) => edit(id, { hydrated: b }))}
                 {kindOf(i) === 'ENTRY' ? <span className="cell off">免</span> : tri('救護確認', d.medicOk, '恢復', '未恢復', (b) => edit(id, { medicOk: b }))}
                 {done ? <b className="end">{done}</b> : (
-                  <button type="button" className={`btn ${o.result === 'RED' ? 'danger' : o.result === 'PASS' ? 'primary' : ''}`} disabled={o.result === 'INCOMPLETE'} onClick={() => submit(i)}>{label}</button>
+                  <button type="button" className={`btn ${o.result === 'RED' ? 'danger' : o.result === 'PASS' ? 'primary' : ''}`} disabled={o.result === 'INCOMPLETE' || (o.result === 'PASS' && Boolean(d.unseen?.length))} onClick={() => submit(i)}>{o.result === 'PASS' && d.unseen?.length ? '先核對' : label}</button>
                 )}
               </div>
             );
@@ -187,7 +188,7 @@ export function VitalsGrid() {
           <button
             type="button" className="btn primary block" disabled={!passing.length}
             onClick={async () => { for (const i of passing) if (!(await submit(i))) break; }}
-          >{passing.length ? `指揮官確認：${passing.length} 人列入可派` : '填完且符合的人，可在這裡一次確認'}</button>
+          >{passing.length ? `指揮官確認：${passing.length} 人可入室` : '填完且符合的人，可在這裡一次確認'}</button>
         )}
       </div>
       {all && rows.some((i) => !FRONTLINE_ROLES.includes(i.person.role)) && <p className="muted">不進火場的人員免量測；要進場才需要填。</p>}
