@@ -10,10 +10,12 @@ import type { Snapshot } from '../engine/types';
 import { AssessFlow, AssessPage, CorrectPage, ObservePage, RecheckPage, ScreenFlow } from './assess';
 import { Ctx, type AppCtx, type ConfirmOptions } from './context';
 import { EmergencyView } from './emergency';
-import { unlockAudio, useAlarm, useNav, useNow, useSnapshot, useWakeLock, type View } from './hooks';
+import { unlockAudio, useAlarm, useNav, useNow, usePhotos, useSnapshot, useWakeLock, type View } from './hooks';
 import { JOIN_HASH, joinSync, keepEnded, parseInvite, purgeIncident, resumeSync, useSync, type Invite } from '../sync/client';
 import { StaleBanner, syncLabel, SyncPage } from './sync';
 import { DemandPage, SupplyPage } from './supplies';
+import { CameraPage } from './camera';
+import { VitalsGrid } from './grid';
 import { MapImagePage, SitePage } from './station';
 import { AddPeople, Arrive, defaultIncidentName, Dispatch, EnvPage, Home, IncidentForm, Log, muteLabel, People, PersonPage, Report, Roster, Settings } from './screens';
 
@@ -41,6 +43,7 @@ export function App() {
   const now = useNow();
   const data = useSnapshot();
   const snap = data ?? EMPTY;
+  const photos = usePhotos(snap.incident.id);
   const { view, go, back } = useNav();
   const wake = useWakeLock(Boolean(data));
   const sync = useSync();
@@ -135,7 +138,7 @@ export function App() {
 
   if (data === undefined) return <div className="app"><p style={{ padding: 16 }}>讀取中</p></div>;
 
-  const ctx: AppCtx = { snap, people, now, wake, go, back, run, notify: say, confirm, openEmergency: setEmPerson };
+  const ctx: AppCtx = { snap, people, photos, now, wake, go, back, run, notify: say, confirm, openEmergency: setEmPerson };
   const alarmBar = alarm.ringing ? (
     <button type="button" className="btn block" onClick={alarm.silence}>警報靜音 {P.ui.muteMin} 分鐘</button>
   ) : alarm.muted ? <p className="muted">{muteLabel(alarm.muteLeftMs)}</p> : null;
@@ -169,6 +172,8 @@ export function App() {
       case 'demand': return <DemandPage />;
       case 'sync': return <SyncPage />;
       case 'assessFlow': return <AssessFlow />;
+      case 'camera': return <CameraPage key={view.id ?? 'new'} id={view.id} />;
+      case 'grid': return <VitalsGrid />;
       case 'roster': return <Roster />;
       case 'report': return <Report />;
       case 'env': return <EnvPage />;

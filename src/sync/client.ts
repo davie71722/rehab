@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from 'react';
 import { ActionError, committed, setReadOnly } from '../db/commit';
 import { db } from '../db/db';
-import type { EventLog, Incident } from '../engine/types';
+import type { EventLog, Incident, Photo, PhotoRef } from '../engine/types';
 import { newSecret, open, seal, type Sealed } from './crypto';
 import { apply, clean, diff, emptyShared, same, TABLES, type Op, type Row, type Shared } from './merge';
 
@@ -40,6 +40,8 @@ const POLL_MS = 4000;
 const IDLE_POLL_MS = 10_000;
 const ACTIVE_FOR_MS = 60_000;
 let lastChange = 0;
+/** 還有照片要傳時不等下一輪 */
+let hurry = false;
 const TIMEOUT_MS = 25_000;
 const EVENT_LIMIT = 1500;
 const URL_KEY = 'rehab.syncUrl';
@@ -197,6 +199,60 @@ async function restore() {
   return true;
 }
 
+// ── 頭盔照片 ─────────────────────────────────────────────
+
+const PHOTO_BATCH = 10;
+const PHOTO_ROOMS_PER_ROUND = 2;
+type PhotoPayload = { photos: Pick<Photo, 'id' | 'at' | 'data'>[] };
+interface OwnRoom { room: string; key: string; rev: number; epoch?: string }
+
+/** 每批照片放一個獨立房間，上傳後不再變動；主資料只帶房號，不會拖慢每次更新 */
+async function syncPhotos() {
+  hurry = false;
+  const s = session!;
+  const of = { incidentId: s.incidentId };
+  const [photos, refs, persons] = await Promise.all([
+    db.photos.where(of).toArray(), db.photoRefs.where(of).toArray(), db.persons.where(of).primaryKeys(),
+  ]);
+  const alive = new Set(persons);
+  const refAt = new Map(refs.map((x) => [x.id, x.at]));
+  const mineAt = new Map(photos.map((x) => [x.id, x.at]));
+
+  const fresh = s.role === 'edit' ? photos.filter((x) => alive.has(x.id) && (refAt.get(x.id) ?? 0) < x.at) : [];
+  if (fresh.length) {
+    const batch = fresh.slice(0, PHOTO_BATCH);
+    const state = await seal({ photos: batch.map(({ id, at, data }) => ({ id, at, data })) } satisfies PhotoPayload, s.secret);
+    const r = await call<{ room: string; editKey: string; viewKey: string; rev: number; epoch?: string }>(s.url, { sync: 'create', state });
+    if (session !== s) return;
+    await db.transaction('rw', [db.photoRefs, db.meta], async () => {
+      await db.photoRefs.bulkPut(batch.map((x) => ({ id: x.id, incidentId: s.incidentId, at: x.at, room: r.room, key: r.viewKey })));
+      const own = ((await db.meta.get('photoRooms'))?.value as OwnRoom[] | undefined) ?? [];
+      await db.meta.put({ key: 'photoRooms', value: [...own, { room: r.room, key: r.editKey, rev: r.rev, epoch: r.epoch }] });
+    });
+    lastChange = Date.now();
+    hurry = true;
+  }
+
+  const missing = refs.filter((x) => (mineAt.get(x.id) ?? 0) < x.at);
+  for (const room of [...new Set(missing.map((x) => x.room))].slice(0, PHOTO_ROOMS_PER_ROUND)) {
+    const ref = missing.find((x) => x.room === room) as PhotoRef;
+    const r = await call<Reply>(s.url, { sync: 'get', room, key: ref.key, rev: 0 });
+    const p = await open<PhotoPayload | { ended: true }>(r.state!, s.secret);
+    if (session !== s || !('photos' in p)) continue;
+    const want = new Set(missing.filter((x) => x.room === room).map((x) => x.id));
+    await db.photos.bulkPut(p.photos.filter((x) => want.has(x.id)).map((x) => ({ ...x, incidentId: s.incidentId })));
+    lastChange = Date.now();
+    hurry = true;
+  }
+}
+
+/** 結束同步：把這台上傳的照片房間也換成結束標記 */
+async function endOwnPhotoRooms(s: Session, state: Sealed) {
+  const own = ((await db.meta.get('photoRooms'))?.value as OwnRoom[] | undefined) ?? [];
+  await db.meta.delete('photoRooms');
+  await queueEnding(own.map((o) => ({ ...o, url: s.url, state, passes: 2 })));
+}
+
 const ERROR_TEXT: Record<string, string> = {
   bad_key: '分享金鑰無效', room_not_found: '同步已失效，請停止後重新開始', too_large: '資料量超過同步上限', read_only: '這台是唯讀',
 };
@@ -206,7 +262,11 @@ export function tick(): Promise<void> {
   running ??= (async () => {
     try {
       await round();
-      if (session) set({ lastOk: Date.now(), error: undefined });
+      if (session) {
+        set({ lastOk: Date.now(), error: undefined });
+        // 照片失敗不影響主資料，下一輪再試
+        await syncPhotos().catch(() => undefined);
+      }
     } catch (e) {
       const code = e instanceof SyncError ? e.message : '';
       let healed = false;
@@ -214,7 +274,7 @@ export function tick(): Promise<void> {
       if (!healed && session) set({ error: ERROR_TEXT[code] ?? (e instanceof SyncError ? '同步服務忙碌中' : '連不到同步服務') });
     } finally {
       running = undefined;
-      schedule(Date.now() - lastChange < ACTIVE_FOR_MS ? POLL_MS : IDLE_POLL_MS);
+      schedule(hurry ? 200 : Date.now() - lastChange < ACTIVE_FOR_MS ? POLL_MS : IDLE_POLL_MS);
     }
   })();
   return running;
@@ -241,7 +301,10 @@ async function stop() {
 
 /** 對方結束了同步 */
 async function ended() {
-  const { incidentId, joined } = session!;
+  const s = session!;
+  const { incidentId, joined } = s;
+  await endOwnPhotoRooms(s, await seal({ ended: true } satisfies Payload, s.secret));
+  void finishEnd();
   await stop();
   if (joined) set({ endedIncident: incidentId });
 }
@@ -274,7 +337,8 @@ export async function startSync(incidentId: string) {
   await saveSession();
   applyRole();
   set({ lastOk: Date.now(), error: undefined });
-  schedule(POLL_MS);
+  lastChange = Date.now();
+  schedule(200);
 }
 
 export const JOIN_HASH = '#j=';
@@ -324,7 +388,8 @@ export async function joinSync(invite: Invite) {
   setSyncUrl(invite.url);
   applyRole();
   set({ lastOk: Date.now(), error: undefined, endedIncident: undefined });
-  schedule(POLL_MS);
+  lastChange = Date.now();
+  schedule(200);
 }
 
 /** 只有這台離開，其他裝置繼續 */
@@ -335,21 +400,35 @@ export async function leaveSync(purge: boolean) {
   if (purge && id) await purgeIncident(id);
 }
 
-interface Ending { url: string; room: string; key: string; rev: number; epoch?: string; state: Sealed }
+interface Ending { url: string; room: string; key: string; rev: number; epoch?: string; state: Sealed; passes: number }
 /** 共用後端最多每 30 秒備份一次，隔一段時間再寫一次結束標記，才會蓋掉備份裡的最後一版 */
 const BACKUP_GAP_MS = 35_000;
+const queueEnding = (items: Ending[]) =>
+  db.transaction('rw', db.meta, async () => {
+    const old = ((await db.meta.get('ending'))?.value as Ending[] | undefined) ?? [];
+    if (old.length + items.length) await db.meta.put({ key: 'ending', value: [...(Array.isArray(old) ? old : []), ...items] });
+  });
+
+let finishing = false;
 async function finishEnd() {
-  const e = (await db.meta.get('ending'))?.value as Ending | undefined;
-  if (!e) return;
-  const { url, ...rest } = e;
-  try {
-    const r = await call<Reply>(url, { sync: 'put', ...rest });
-    if (!r.conflict) return void (await db.meta.delete('ending'));
-    await db.meta.put({ key: 'ending', value: { ...e, rev: r.rev, epoch: r.epoch } satisfies Ending });
-  } catch (err) {
-    if (err instanceof SyncError && err.message === 'room_not_found') return void (await db.meta.delete('ending'));
+  const list = (await db.meta.get('ending'))?.value as Ending[] | undefined;
+  if (finishing || !Array.isArray(list) || !list.length) return;
+  finishing = true;
+  const left: Ending[] = [];
+  for (const e of list) {
+    const { url, passes, ...rest } = e;
+    try {
+      const r = await call<Reply>(url, { sync: 'put', ...rest });
+      const n = r.conflict ? passes : passes - 1;
+      if (n > 0) left.push({ ...e, rev: r.rev, epoch: r.epoch, passes: n });
+    } catch (err) {
+      if (!(err instanceof SyncError && err.message === 'room_not_found')) left.push(e);
+    }
   }
-  setTimeout(() => void finishEnd(), BACKUP_GAP_MS);
+  if (left.length) await db.meta.put({ key: 'ending', value: left });
+  else await db.meta.delete('ending');
+  finishing = false;
+  if (left.length) setTimeout(() => void finishEnd(), BACKUP_GAP_MS);
 }
 
 /** 結束所有裝置的同步，後端內容換成結束標記 */
@@ -365,7 +444,8 @@ export async function endSync() {
     const r = await call<Reply>(s.url, { sync: 'put', room: s.room, key: s.key, rev, epoch, state })
       .catch(() => { schedule(POLL_MS); throw new ActionError('連不到同步服務，尚未結束。請稍後再試'); });
     if (!r.conflict) {
-      await db.meta.put({ key: 'ending', value: { url: s.url, room: s.room, key: s.key, rev: r.rev, epoch: r.epoch, state } satisfies Ending });
+      await queueEnding([{ url: s.url, room: s.room, key: s.key, rev: r.rev, epoch: r.epoch, state, passes: 1 }]);
+      await endOwnPhotoRooms(s, state);
       setTimeout(() => void finishEnd(), BACKUP_GAP_MS);
       return stop();
     }
@@ -382,6 +462,7 @@ export async function purgeIncident(incidentId: string) {
     try {
       await db.incidents.delete(incidentId);
       for (const t of TABLES) if (t !== 'incidents') await db.table(t).where({ incidentId }).delete();
+      await db.photos.where({ incidentId }).delete();
       await db.meta.delete('active');
     } finally {
       db.purging = false;

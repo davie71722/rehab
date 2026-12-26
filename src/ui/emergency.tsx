@@ -12,7 +12,7 @@ import type { CoolingMethod, Emergency } from '../engine/types';
 import { AssessmentLine, ObserveForm } from './assess';
 import { useApp } from './context';
 import { copyText } from './hooks';
-import { matches, RolePicker, SearchBox, StatusChip, Title, UnitPicker } from './parts';
+import { Face, matches, RolePicker, SearchBox, StatusChip, Title, UnitPicker } from './parts';
 
 const DANGER = ['嘔吐', '抽搐', '呼吸道無法維持', '心跳停止'] as const;
 
@@ -115,7 +115,7 @@ export function EmergencyView({ emergency: e, all, onSelect, onClose, alarm }: {
           {unknown ? (
             <button type="button" className="btn block" onClick={() => setPanel('identify')}>確認倒下的人是誰</button>
           ) : (
-            <p style={{ textAlign: 'center' }}><b style={{ fontSize: 22 }}>{person.code}</b>　{person.role}</p>
+            <p className="row" style={{ justifyContent: 'center' }}><Face id={person.id} code={person.code} /><b style={{ fontSize: 22 }}>{person.code}</b>　{person.role}</p>
           )}
           <div>
             <div className="bar"><i style={{ width: `${(ms / span) * 100}%` }} /><u style={{ left: `${(goal / span) * 100}%` }} /></div>
@@ -250,6 +250,7 @@ function Identify({ emergency: e, onDone }: { emergency: Emergency; onDone: () =
                   if (ok) { await run(() => identify(e.id, i.person.id)); onDone(); }
                 }}
               >
+                <Face id={i.person.id} code={i.person.code} />
                 <b className="grow" style={{ textAlign: 'left' }}>{i.person.code} {i.person.name}</b><StatusChip status={i.status} />
               </button>
             ))}

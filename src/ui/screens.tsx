@@ -17,7 +17,7 @@ import { AssessmentLine, Gone } from './assess';
 import { display, FIELD_LABEL, parse } from './form';
 import { useApp } from './context';
 import { beep, copyText, unlockAudio, type View } from './hooks';
-import { envText, HeatTag, Keypad, matches, RolePicker, SearchBox, StatusChip, SYMBOL, timerOf, Title, UnitPicker } from './parts';
+import { envText, Face, HeatTag, Keypad, matches, RolePicker, SearchBox, StatusChip, SYMBOL, timerOf, Title, UnitPicker } from './parts';
 
 const needsDecon = (types: IncidentType[]) => types.includes('化學') || types.includes('工廠');
 const Decon = () => {
@@ -74,6 +74,8 @@ export function Home({ alerts, alarm }: { alerts: Alert[]; alarm: React.ReactNod
             <button type="button" className="btn primary" disabled={!toAssess} onClick={() => go({ v: 'assessFlow' })}>評估 {toAssess} 人</button>
           </div>
           <div className="grid2">
+            <button type="button" className="btn" onClick={() => go({ v: 'camera' })}>拍頭盔建檔</button>
+            <button type="button" className="btn" onClick={() => go({ v: 'grid' })}>生命徵象表</button>
             <button type="button" className="btn" onClick={() => go({ v: 'add' })}>人員建檔</button>
             <button type="button" className="btn" onClick={() => go({ v: 'report' })}>回報指揮官</button>
           </div>
@@ -136,6 +138,7 @@ function PersonCard({ i }: { i: PersonInfo }) {
   return (
     <article className={`pcard ${i.overdue ? 'over' : ''}`} data-code={i.person.code}>
       <button type="button" className="open" onClick={() => go({ v: 'person', id: i.person.id })}>
+        <Face id={i.person.id} code={i.person.code} />
         <span className="code">{i.person.code}</span>{i.person.name && <b>{i.person.name} </b>}<StatusChip status={i.status} />
         <br />
         <b className="num" style={{ fontSize: 24 }}>{t.value}</b> <span className="muted">{t.label}</span>
@@ -156,6 +159,7 @@ export function People({ status }: { status?: string }) {
   const { people, go } = useApp();
   const [unit, setUnit] = useState('');
   const [q, setQ] = useState('');
+  const [wall, setWall] = useState(false);
   const units = [...new Set(people.map((i) => i.person.unit))];
   const statuses = (Object.keys(STATUS_LABEL) as Status[]).filter((s) => people.some((i) => i.status === s) || s === status);
   const list = people.filter((i) => (!unit || i.person.unit === unit) && (!status || i.status === status) && matches(i, q)).sort(byUrgency);
@@ -164,6 +168,10 @@ export function People({ status }: { status?: string }) {
       <div className="row">
         <h1 className="grow">人員 {people.length} 人</h1>
         <button type="button" className="btn" onClick={() => go({ v: 'roster' })}>編組姓名</button>
+      </div>
+      <div className="grid3">
+        <button type="button" className="btn" onClick={() => go({ v: 'camera' })}>拍頭盔</button>
+        <button type="button" className="btn quiet" aria-pressed={wall} onClick={() => setWall(!wall)}>照片牆</button>
         <button type="button" className="btn" onClick={() => go({ v: 'add' })}>建檔</button>
       </div>
       {people.length > 0 && <SearchBox value={q} onChange={setQ} />}
@@ -182,7 +190,15 @@ export function People({ status }: { status?: string }) {
         </div>
       )}
       {list.length === 0 && <p className="muted">沒有符合的人員。</p>}
-      <div className="people">{list.map((i) => <PersonCard key={i.person.id} i={i} />)}</div>
+      {wall ? (
+        <div className="wall" data-testid="wall">
+          {list.map((i) => (
+            <button key={i.person.id} type="button" className="btn quiet" onClick={() => go({ v: 'person', id: i.person.id })}>
+              <Face id={i.person.id} code={i.person.code} large /><b>{i.person.code} {i.person.name}</b><StatusChip status={i.status} />
+            </button>
+          ))}
+        </div>
+      ) : <div className="people">{list.map((i) => <PersonCard key={i.person.id} i={i} />)}</div>}
     </div>
   );
 }
@@ -227,6 +243,7 @@ export function Dispatch() {
             <button key={i.person.id} type="button" className="btn quiet pick" aria-pressed={on} onClick={() => toggle(i.person.id)}>
               <span className="box" aria-hidden>{on ? '✓' : ''}</span>
               <span>
+                <Face id={i.person.id} code={i.person.code} />
                 <b style={{ fontSize: 21 }}>{i.person.code} {i.person.name}</b>　{i.person.team ? `第 ${i.person.team} 組` : i.person.role}<br />
                 {i.person.hadEmergency && <><b>曾熱急症，請留意</b><br /></>}
                 {i.completedRounds === 0
@@ -290,7 +307,7 @@ export function Arrive() {
               onClick={() => setOff(on ? [...off, i.person.id] : off.filter((x) => x !== i.person.id))}
             >
               <span className="box" aria-hidden>{on ? '✓' : ''}</span>
-              <span><b style={{ fontSize: 21 }}>{i.person.code}</b>　<span className="num">作業 {timerOf(i, now).value}</span></span>
+              <span><Face id={i.person.id} code={i.person.code} /><b style={{ fontSize: 21 }}>{i.person.code}</b>　<span className="num">作業 {timerOf(i, now).value}</span></span>
             </button>
           );
         })}
@@ -440,7 +457,7 @@ const COOL_METHODS: { method: CoolingMethod; how: string }[] = [
 ];
 
 export function PersonPage({ id }: { id: string }) {
-  const { people, snap, now, go, back, run, confirm, openEmergency } = useApp();
+  const { people, snap, photos, now, go, back, run, confirm, openEmergency } = useApp();
   const i = people.find((x) => x.person.id === id);
   const [name, setName] = useState(i?.person.name ?? '');
   const [since, setSince] = useState('');
@@ -456,6 +473,7 @@ export function PersonPage({ id }: { id: string }) {
       <div className="cols">
         <div className="stack">
           <section className="card stack">
+            <div className="row"><Face id={id} code={person.code} large /><button type="button" className="btn quiet" onClick={() => go({ v: 'camera', id })}>{photos[id] ? '重拍頭盔' : '拍頭盔'}</button></div>
             <div><span className="big">{t.value}</span> <span className="muted">{t.label}</span></div>
             <dl className="kv">
               <dt>分隊、類別</dt><dd>{person.unit}、{person.role}</dd>
@@ -575,6 +593,7 @@ function RosterRow({ i }: { i: PersonInfo }) {
   const save = () => { if (name.trim() !== (i.person.name ?? '')) void run(() => act.setName(id, name)); };
   return (
     <form className="card stack" onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <Face id={id} code={code} large />
       <label className="field"><b>{code}</b>
         <input value={name} maxLength={20} autoComplete="off" enterKeyHint="done" onChange={(e) => setName(e.target.value)} onBlur={save} />
       </label>

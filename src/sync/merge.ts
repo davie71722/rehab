@@ -6,7 +6,7 @@
 import type { Emergency, Person, Status, WorkRound } from '../engine/types';
 
 export const TABLES = [
-  'incidents', 'persons', 'rounds', 'assessments', 'coolings', 'emergencies', 'envs', 'stations', 'moves', 'counts', 'orders', 'events',
+  'incidents', 'persons', 'rounds', 'assessments', 'coolings', 'emergencies', 'envs', 'stations', 'moves', 'counts', 'orders', 'photoRefs', 'events',
 ] as const;
 export type TableName = (typeof TABLES)[number];
 export type Row = { id: string } & Record<string, unknown>;

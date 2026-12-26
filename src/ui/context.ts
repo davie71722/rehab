@@ -8,6 +8,8 @@ export interface ConfirmOptions { title: string; body?: string; ok: string; dang
 export interface AppCtx {
   snap: Snapshot;
   people: PersonInfo[];
+  /** 人員 id → 頭盔照片 */
+  photos: Record<string, string>;
   now: number;
   wake: WakeState;
   go: (v: View, replace?: boolean) => void;

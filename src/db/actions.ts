@@ -115,6 +115,26 @@ export const registerInside = (personId: string, inAt: number, now = Date.now())
     ];
   });
 
+/** 拍頭盔建檔：一張照片一個人。照片另外存，不寫進事件紀錄。 */
+export const addByPhoto = (incidentId: string, input: { unit: string; role: string; team?: number }, data: string, now = Date.now()) =>
+  tx(async () => {
+    const prefix = codePrefix(input.unit);
+    const p: Person = {
+      ...newPerson(incidentId, input.unit, input.role, codeOf(prefix, await nextNumber(incidentId, prefix)), now, now),
+      ...(input.team ? { team: input.team } : {}),
+    };
+    const event = await commit({ incidentId, personId: p.id, at: now, action: `拍頭盔建檔：${p.code}（${p.role}）` }, [created('persons', p)]);
+    await db.photos.put({ id: p.id, incidentId, at: now, data });
+    return { code: p.code, id: p.id, events: [event] };
+  });
+
+export const setPhoto = (personId: string, data: string, now = Date.now()) =>
+  tx(async () => {
+    const p = await getPerson(personId);
+    await commit({ incidentId: p.incidentId, personId, at: now, action: `${p.code} 更新頭盔照片` }, []);
+    await db.photos.put({ id: personId, incidentId: p.incidentId, at: now, data });
+  });
+
 export const setTeam = (personId: string, team: number, now = Date.now()) =>
   tx(async () => {
     const p = await getPerson(personId);

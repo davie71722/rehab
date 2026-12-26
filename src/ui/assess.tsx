@@ -12,7 +12,7 @@ import { EXIT_EVENTS, HEAT_SYMPTOMS, LOW_AIR, MEDICAL_SYMPTOMS, MENTAL_SIGNS, re
 import type { Assessment, TempMethod, Vitals } from '../engine/types';
 import { useApp } from './context';
 import { display, FIELD_LABEL, isFull, lastMethod, maxDigits, parse, rememberMethod, toDigits, type Digits, type VitalField } from './form';
-import { envText, HeatTag, Keypad, MethodPicker, Readout, StatusChip, SymptomPicker, Title } from './parts';
+import { envText, Face, HeatTag, Keypad, MethodPicker, Readout, StatusChip, SymptomPicker, Title } from './parts';
 
 export const EAR_NOTE = '耳溫只能抓出高的人，不能排除熱中暑。意識異常時，體溫正常也走紅色流程。';
 
@@ -24,6 +24,8 @@ const symptomGroups = (withEvents: boolean) => [
   { title: '需要醫療評估', items: MEDICAL_SYMPTOMS },
   { title: '需要主動降溫', items: withEvents ? [...HEAT_SYMPTOMS, ...EXIT_EVENTS] : HEAT_SYMPTOMS },
 ];
+
+export const SYMPTOM_GROUPS = symptomGroups(false);
 
 /** §4.1 三步驟：意識 → 體溫 → 症狀。出場快篩與降溫後重測共用。 */
 function QuickSteps({ info, kind, onDone, heading, top }: {
@@ -75,7 +77,7 @@ function QuickSteps({ info, kind, onDone, heading, top }: {
     };
     return (
       <div className="stack">
-        <div className="row"><h1 className="grow">{info.person.code} 體溫</h1>
+        <div className="row"><Face id={info.person.id} code={info.person.code} /><h1 className="grow">{info.person.code} 體溫</h1>
           <button type="button" className="btn quiet" onClick={() => setStep('mental')}>上一步</button>
         </div>
         <MethodPicker value={method} onChange={setMethod} />
@@ -92,7 +94,7 @@ function QuickSteps({ info, kind, onDone, heading, top }: {
   const preview = screen(vitals, P).result;
   return (
     <div className="stack">
-      <div className="row"><h1 className="grow">{info.person.code} 症狀</h1>
+      <div className="row"><Face id={info.person.id} code={info.person.code} /><h1 className="grow">{info.person.code} 症狀</h1>
         <button type="button" className="btn quiet" onClick={() => setStep('temp')}>改體溫 {display('temp', digits)}</button>
       </div>
       <SymptomPicker groups={symptomGroups(kind === 'SCREEN')} value={symptoms} onChange={setSymptoms} />
@@ -155,6 +157,7 @@ export function ScreenFlow({ first }: { first?: string }) {
         key={current.person.id}
         heading={
           <div className="row">
+            <Face id={current.person.id} code={current.person.code} large />
             <h1 className="grow">{current.person.code}</h1>
             <span className="muted">待篩檢 {queue.length} 人</span>
             <button type="button" className="btn quiet" onClick={() => { setSkipped([...skipped, current.person.id]); setCurrentId(undefined); }}>
@@ -525,7 +528,7 @@ export function AssessPage({ id, flow }: { id: string; flow?: Flow }) {
           <button type="button" className="btn quiet" onClick={flow.skip}>略過</button>
         </div>
       )}
-      <Title onBack={flow ? undefined : back}>{info.person.code} {info.person.name} {kind === 'ENTRY' ? '進場前評估' : '放行評估'} <HeatTag show={person.hadEmergency} /></Title>
+      <Title onBack={flow ? undefined : back}><Face id={id} code={info.person.code} /> {info.person.code} {info.person.name} {kind === 'ENTRY' ? '進場前評估' : '放行評估'} <HeatTag show={person.hadEmergency} /></Title>
       {env && <div className="panel info">{hhmm(env.at)} {envText(env)}</div>}
       <VitalsForm
         spec={{ ...FULL, medic: kind === 'RELEASE' }}

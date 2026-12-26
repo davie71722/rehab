@@ -152,6 +152,11 @@ export interface EventLog {
   after?: unknown;
 }
 
+/** ＋頭盔照片，每人一張。只存縮圖；不寫入事件紀錄、不進回報文字。 */
+export interface Photo { id: string; incidentId: string; at: number; data: string }
+/** ＋照片在同步後端的位置：分批上傳、內容不再變動，主資料只帶這一小筆 */
+export interface PhotoRef { id: string; incidentId: string; at: number; room: string; key: string }
+
 export interface LatLng { lat: number; lng: number }
 export type Face = 1 | 2 | 3 | 4;
 

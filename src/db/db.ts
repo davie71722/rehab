@@ -1,7 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import { CHEST_PAIN } from '../engine/triage';
 import type {
-  Assessment, Cooling, Emergency, EnvReading, EventLog, Incident, Person, Station, StationMove, SupplyCount, SupplyOrder, WorkRound,
+  Assessment, Cooling, Emergency, EnvReading, EventLog, Incident, Person, Photo, PhotoRef, Station, StationMove, SupplyCount, SupplyOrder, WorkRound,
 } from '../engine/types';
 
 export class RehabDB extends Dexie {
@@ -16,6 +16,8 @@ export class RehabDB extends Dexie {
   moves!: Table<StationMove, string>;
   counts!: Table<SupplyCount, string>;
   orders!: Table<SupplyOrder, string>;
+  photos!: Table<Photo, string>;
+  photoRefs!: Table<PhotoRef, string>;
   /** 同步工作階段等裝置設定，不屬於案件資料 */
   meta!: Table<{ key: string; value: unknown }, string>;
   events!: Table<EventLog, string>;
@@ -46,6 +48,7 @@ export class RehabDB extends Dexie {
       stations: 'id, incidentId', moves: 'id, incidentId', counts: 'id, incidentId', orders: 'id, incidentId',
     });
     this.version(4).stores({ meta: 'key' });
+    this.version(5).stores({ photos: 'id, incidentId', photoRefs: 'id, incidentId' });
     // §9：EventLog 只新增、不修改、不刪除
     this.events.hook('updating', () => {
       throw new Error('事件紀錄不可修改');

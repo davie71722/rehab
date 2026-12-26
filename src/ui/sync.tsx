@@ -34,7 +34,7 @@ export function SyncPage() {
       {!sync.on && (
         <>
           <div className="panel info">
-            <b>同步內容：</b>站點、物資、人員代號與姓名、生命徵象、熱急症紀錄。送出前先在這台裝置加密，後端（與大傷後送小幫手共用）只存密文，看不到內容。
+            <b>同步內容：</b>站點、物資、人員代號與姓名、頭盔照片、生命徵象、熱急症紀錄。送出前先在這台裝置加密，後端（與大傷後送小幫手共用）只存密文，看不到內容。
           </div>
           {ready ? (
             <button type="button" className="btn primary block" disabled={busy} onClick={() => wait(() => startSync(snap.incident.id))}>

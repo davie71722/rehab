@@ -80,7 +80,7 @@ export const noHScroll = async (page: Page, where: string) => {
   const over = await page.evaluate(() => {
     const w = document.documentElement.clientWidth;
     return [...document.querySelectorAll('body *')]
-      .filter((e) => !e.closest('.scroller, .map') && e.getBoundingClientRect().right > w + 0.5)
+      .filter((e) => !e.closest('.scroller, .map, .sheet') && e.getBoundingClientRect().right > w + 0.5)
       .map((e) => `${e.tagName}.${e.className}`)
       .concat([...document.querySelectorAll('.main, .overlay, html')].filter((e) => e.scrollWidth > e.clientWidth).map((e) => `捲軸 ${e.className}`));
   });

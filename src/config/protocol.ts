@@ -138,6 +138,8 @@ export const PROTOCOL: Protocol = {
     alarmRepeatSec: 15,
     /** 超過此秒數沒有同步成功，提醒畫面可能不是最新 */
     syncStaleSec: 60,
+    /** 表格填到一半被打斷時，內容保留多久；超過就要重量 */
+    draftKeepMin: 10,
   },
 
   /** 防誤鍵的可輸入範圍，不是臨床切點。超出範圍視為未填。 */
@@ -212,6 +214,6 @@ export interface Protocol {
     waterMinutes: number;
   };
   station: { walkWarnMin: number; windSectorDeg: number };
-  ui: { undoSec: number; muteMin: number; alarmRepeatSec: number; syncStaleSec: number };
+  ui: { undoSec: number; muteMin: number; alarmRepeatSec: number; syncStaleSec: number; draftKeepMin: number };
   inputLimits: { temp: Range; hr: Range; sbp: Range; dbp: Range; rr: Range; spo2: Range; spco: Range; airC: Range; rh: Range };
 }

@@ -7,6 +7,7 @@ import { requiredRestMin, restRounds } from '../engine/release';
 import { STATUS_LABEL } from '../engine/text';
 import { clock, elapsed, hhmm } from '../engine/time';
 import { TEMP_METHODS, type EnvReading, type Status, type TempMethod } from '../engine/types';
+import { useApp } from './context';
 import { display, maxDigits, type NumField } from './form';
 
 /** 不使用 emoji 的狀態符號 */
@@ -165,3 +166,11 @@ export const SearchBox = ({ value, onChange }: { value: string; onChange: (v: st
     <input type="search" value={value} autoComplete="off" placeholder="例如 7、湖口-07" onChange={(e) => onChange(e.target.value)} />
   </label>
 );
+
+/** 以頭盔照片認人；沒有照片時顯示代號 */
+export function Face({ id, code, large }: { id: string; code: string; large?: boolean }) {
+  const { photos } = useApp();
+  const src = photos[id];
+  const size = large ? 'face-l' : 'face-s';
+  return src ? <img className={`helmet ${size}`} src={src} alt={`${code} 的頭盔`} /> : <span className={`helmet none ${size}`} aria-hidden>{code.split('-').at(-1)}</span>;
+}
