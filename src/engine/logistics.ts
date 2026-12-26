@@ -1,0 +1,89 @@
+/** 耗材狀態、站點警示與需求文字 */
+import { MARKS, STAFF_ROLES, SUPPLY_ITEMS, WATER, type SupplyItem } from '../config/logistics';
+import type { Protocol } from '../config/protocol';
+import type { Alert } from './alerts';
+import { coordText, googleMapsUrl } from './coords';
+import { rehabPlace } from './site';
+import { estimatedWaterPerMin, supplyStatus, type SupplyStatus } from './supply';
+import { hhmm } from './time';
+import type { Snapshot, Station, SupplyOrder } from './types';
+
+export interface SupplyInfo extends SupplyStatus {
+  item: SupplyItem;
+  remaining?: number;
+  countedAt?: number;
+  /** 尚未到達的叫補 */
+  pending: SupplyOrder[];
+}
+
+export function supplyInfos(s: Snapshot, now: number, p: Protocol): SupplyInfo[] {
+  const people = s.persons.filter((x) => !x.mergedInto && x.status !== 'OUT').length;
+  return SUPPLY_ITEMS.map((item) => {
+    const counts = s.counts.filter((c) => c.item === item.id).sort((a, b) => a.at - b.at);
+    const orders = s.orders.filter((o) => o.item === item.id);
+    const receipts = orders.filter((o) => o.receivedAt !== undefined).map((o) => ({ at: o.receivedAt!, qty: o.qty }));
+    const fallback = item.id === WATER && people ? estimatedWaterPerMin(people, p) : undefined;
+    const last = counts.at(-1);
+    return {
+      item,
+      ...supplyStatus(counts, s.incident.resupplyMin, p, fallback, receipts, now),
+      remaining: last?.remaining,
+      countedAt: last?.at,
+      pending: orders.filter((o) => o.receivedAt === undefined),
+    };
+  });
+}
+
+/** §10 第 5、6、8 項 */
+export function logisticsAlerts(s: Snapshot, now: number, p: Protocol): Alert[] {
+  const infos = supplyInfos(s, now, p);
+  const left = (i: SupplyInfo) => `${i.item.id}約剩 ${Math.floor(i.minutesLeft!)} 分`;
+  const red = infos.filter((i) => i.level === 'RED' && i.item.critical);
+  const rest = infos.filter((i) => i.level && i.level !== 'OK' && !red.includes(i));
+  const alerts: Alert[] = [];
+  if (red.length) {
+    alerts.push({ kind: 'SUPPLY_RED', level: 5, loud: false, text: `${red.map(left).join('、')}，不足補給來回時間`, personIds: [] });
+  }
+  if (s.station?.openingChangedAt !== undefined) {
+    alerts.push({ kind: 'STATION_REVIEW', level: 6, loud: false, text: '進攻開口已變更，Rehab 站尚未重新評估', personIds: [] });
+  }
+  if (rest.length) alerts.push({ kind: 'SUPPLY_LOW', level: 8, loud: false, text: rest.map(left).join('、'), personIds: [] });
+  return alerts;
+}
+
+export const missingStaff = (s?: Station) => STAFF_ROLES.filter((r) => !s?.staff[r.id]?.trim());
+export const missingGear = (s?: Station) => Object.entries(s?.gear ?? {}).filter(([, v]) => v === '缺').map(([k]) => k);
+
+export interface DemandLine { item: string; qty: number; unit: string }
+
+/** 分享到 LINE 的耗材需求。只含案件、位置與物資，不含任何人員狀態。 */
+export function demandText(s: Snapshot, lines: readonly DemandLine[], owner: string, etaAt: number, now: number, p: Protocol): string {
+  const rehab = s.station?.marks.rehab;
+  const infos = supplyInfos(s, now, p);
+  return [
+    `${p.approved ? '' : '〔演練〕'}【Rehab 耗材需求】${hhmm(now)}`,
+    `案件：${[s.incident.location, s.incident.name].filter(Boolean).join(' ')}`,
+    `送達：${rehabPlace(s.station)}`,
+    ...(rehab ? [`座標：${coordText(rehab)}`, googleMapsUrl(rehab)] : []),
+    '需求：',
+    ...lines.map((l, i) => {
+      const info = infos.find((x) => x.item.id === l.item);
+      const left = info?.minutesLeft === undefined ? '' : `（現有約可撐 ${Math.floor(info.minutesLeft)} 分鐘${info.estimated ? '，估算' : ''}）`;
+      return `${i + 1}. ${l.item} ${l.qty} ${l.unit}${left}`;
+    }),
+    `希望 ${hhmm(etaAt)} 前送到`,
+    `補給負責人：${owner}`,
+  ].join('\n');
+}
+
+/** 分享位置用的文字 */
+export function siteText(s: Snapshot, now: number): string {
+  const marks = Object.entries(s.station?.marks ?? {}) as [keyof typeof MARKS, { lat: number; lng: number }][];
+  return [
+    `【Rehab 站位置】${hhmm(now)}`,
+    `案件：${[s.incident.location, s.incident.name].filter(Boolean).join(' ')}`,
+    ...marks.map(([k, at]) => `${k === 'rehab' ? rehabPlace(s.station) : MARKS[k].label}：${googleMapsUrl(at)}`),
+  ].join('\n');
+}
+
+export const lineShareUrl = (text: string) => `https://line.me/R/share?text=${encodeURIComponent(text)}`;
