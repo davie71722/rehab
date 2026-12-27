@@ -55,3 +55,34 @@ describe('兩台各量過同一人', () => {
   });
   it('兩次都合格：有效時間從較晚的那次起算', () => expect(merge(base, pass(4), pass(10)).persons.p!.readyAt).toBe(at(10)));
 });
+
+describe('熱急症解除後', () => {
+  const p = person({ id: 'p', status: 'RESTING', restStartedAt: at(0), statusSince: at(0) });
+  const base = rows({ persons: [p] });
+  const over = (m: number) => ({ ...emergency('p', at(5), { id: 'e' }), endedAt: at(m), outcome: '解除' as const });
+  const back = rows({ persons: [{ ...p, status: 'RESTING', statusSince: at(20), restStartedAt: at(20), hadEmergency: true, emergencyClearedAt: at(12) }], emergencies: [over(12)] });
+  it('兩台都是休息中：以較晚的為準，解除時間不遺失', () => {
+    const other = rows({ persons: [{ ...p, statusSince: at(8), restStartedAt: at(8) }] });
+    for (const s of [merge(base, back, other), merge(base, other, back)]) {
+      expect(s.persons.p).toMatchObject({ status: 'RESTING', restStartedAt: at(20), hadEmergency: true, emergencyClearedAt: at(12) });
+    }
+  });
+  it('熱急症結束前量的可入室不算數，轉醫療評估', () => {
+    const s = rows({ persons: [{ ...p, status: 'READY', statusSince: at(9), readyAt: at(9), hadEmergency: true }], emergencies: [over(12)], assessments: [assessment('p', at(9), { id: 'a', kind: 'RELEASE', result: 'PASS', toStatus: 'READY' })] });
+    expect(apply(s, []).persons.p).toMatchObject({ status: 'MEDICAL', emergencyClearedAt: at(12) });
+  });
+  it('已送醫的人不會被另一台改回來', () => {
+    const sent = rows({ persons: [{ ...p, status: 'OUT', statusSince: at(12), hadEmergency: true }], emergencies: [{ ...over(12), outcome: '送醫' }] });
+    const rested = rows({ persons: [{ ...p, statusSince: at(30), restStartedAt: at(30) }] });
+    for (const s of [merge(base, sent, rested), merge(base, rested, sent)]) expect(s.persons.p!.status).toBe('OUT');
+  });
+});
+
+it('可入室之後其實已進出火場：依快篩結果回到休息；沒有快篩則待快篩', () => {
+  const p = person({ id: 'p', status: 'READY', readyAt: at(0), statusSince: at(0) });
+  const out = { ...round('p', 1, at(3), at(25)), id: 'p-r1' };
+  const s = rows({ persons: [p], rounds: [out] });
+  expect(apply(s, []).persons.p).toMatchObject({ status: 'ARRIVED', statusSince: at(25) });
+  const seen = rows({ persons: [p], rounds: [out], assessments: [assessment('p', at(27), { id: 's', kind: 'SCREEN', result: 'GREEN', toStatus: 'RESTING' })] });
+  expect(apply(seen, []).persons.p).toMatchObject({ status: 'RESTING', restStartedAt: at(27) });
+});

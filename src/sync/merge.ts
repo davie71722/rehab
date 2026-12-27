@@ -99,7 +99,9 @@ function mergePerson(server: Row, edits: FieldEdit[], before: Row): Row {
   const local = applyEdits(before, edits);
   const serverMoved = [...STATUS_FIELDS].some((k) => !same(server[k], before[k]));
   const localMoved = edits.some((e) => STATUS_FIELDS.has(e.path[0]));
-  const serverWins = serverMoved && localMoved && RANK[server.status as Status] >= RANK[local.status as Status];
+  const lead = RANK[server.status as Status] - RANK[local.status as Status];
+  // 兩台都改成同一種狀態時，以較晚的那次為準
+  const serverWins = serverMoved && localMoved && (lead > 0 || (lead === 0 && Number(server.statusSince) >= Number(local.statusSince)));
   const next = applyEdits(server, serverWins ? edits.filter((e) => !STATUS_FIELDS.has(e.path[0])) : edits);
   // 本機勝出時，狀態相關欄位整組採用本機的，不混用兩台的時間
   if (serverMoved && localMoved && !serverWins) {
@@ -110,6 +112,8 @@ function mergePerson(server: Row, edits: FieldEdit[], before: Row): Row {
   }
   // 「曾有熱急症」一旦成立就不會被另一台的舊資料抹掉
   if (server.hadEmergency || local.hadEmergency) next.hadEmergency = true;
+  // 任一台已解除就保留解除時間，否則會永遠被鎖住
+  if (next.status !== 'EMERGENCY') next.emergencyClearedAt ??= server.emergencyClearedAt ?? local.emergencyClearedAt;
   return next;
 }
 
@@ -212,6 +216,31 @@ export function normalize(s: Shared): Shared {
     }
   }
 
+  // 解除、送醫都以熱急症紀錄為準，不看哪一台先同步
+  const past = new Map<string, Emergency>();
+  for (const e of Object.values(emergencies) as unknown as Emergency[]) {
+    if (e.outcome !== '解除' && e.outcome !== '送醫') continue;
+    const cur = past.get(e.personId);
+    if (!cur || e.endedAt! > cur.endedAt! || (e.endedAt === cur.endedAt && e.outcome === '送醫')) past.set(e.personId, e);
+  }
+  for (const p of list()) {
+    const e = past.get(p.id);
+    if (p.mergedInto || p.status === 'EMERGENCY') continue;
+    if (!e) {
+      // 兩台把同一位倒下者指認成不同人：紀錄只跟著其中一位，另一位交給救護人員評估
+      if (p.hadEmergency && p.emergencyClearedAt === undefined && p.status !== 'OUT') {
+        persons[p.id] = { ...persons[p.id]!, ...(p.status === 'MEDICAL' ? {} : drop(enter('MEDICAL', p.statusSince))), emergencyClearedAt: p.statusSince };
+      }
+      continue;
+    }
+    if (e.outcome === '送醫') persons[p.id] = { ...persons[p.id]!, ...(p.status === 'OUT' ? {} : drop(enter('OUT', e.endedAt!))), hadEmergency: true, ...drop({ emergencyClearedAt: undefined }) };
+    else {
+      // 熱急症結束前量的可入室不算數，要先經醫療評估
+      const stale = p.status === 'READY' && (p.readyAt ?? p.statusSince) <= e.endedAt!;
+      persons[p.id] = { ...persons[p.id]!, ...(stale ? drop(enter('MEDICAL', e.endedAt!)) : {}), hadEmergency: true, emergencyClearedAt: e.endedAt };
+    }
+  }
+
   // 兩台各量過同一人：以較晚的量測為準，較早的「可入室」不能蓋過較晚的不合格
   const assessed = Object.values(s.assessments) as unknown as Assessment[];
   const replaced = new Set(assessed.map((a) => a.correctedFrom).filter(Boolean));
@@ -236,6 +265,15 @@ export function normalize(s: Shared): Shared {
     } else if (p.status === a.toStatus && (p.status === 'UNASSESSED' || p.status === 'RESTING') && a.at >= (p.restStartedAt ?? p.statusSince)) {
       persons[p.id] = { ...persons[p.id]!, recheckAt };
     }
+  }
+
+  // 可入室之後其實已經進出過火場：依出場快篩的結果，沒有快篩就回到待快篩
+  for (const p of list()) {
+    if (p.status !== 'READY' || p.mergedInto) continue;
+    const out = Math.max(0, ...(Object.values(rounds) as unknown as WorkRound[]).filter((r) => r.personId === p.id).map((r) => r.outAt ?? 0));
+    if (out <= (p.readyAt ?? p.statusSince)) continue;
+    const seen = assessed.filter((a) => a.personId === p.id && a.kind === 'SCREEN' && !replaced.has(a.id) && a.at >= out).sort((a, b) => b.at - a.at)[0];
+    persons[p.id] = { ...persons[p.id]!, ...drop(seen && seen.toStatus !== 'EMERGENCY' ? enter(seen.toStatus, seen.at) : enter('ARRIVED', out)) };
   }
 
   // 斷線的裝置以為他還在火場內，別台已登記出來：以已出來為準，重新快篩最保險

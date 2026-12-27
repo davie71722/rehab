@@ -3,7 +3,7 @@
  * 每台輪流把自己的資料載入同一個資料庫後操作，合併走真正的 diff／apply。
  */
 import 'fake-indexeddb/auto';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import * as A from '../src/db/actions';
 import { ActionError } from '../src/db/commit';
 import { db } from '../src/db/db';
@@ -58,6 +58,7 @@ function check(s: Shared, where: string, now: number) {
       const later = mine.filter((a) => a.at > (p.readyAt ?? 0) && a.result !== 'PASS' && a.result !== 'RECORDED');
       if (later.length) bad.push(`${p.code} 可入室，但之後有不合格量測 ${later.map((a) => a.result).join()}`);
     }
+    if (p.hadEmergency && p.emergencyClearedAt === undefined && !['EMERGENCY', 'OUT'].includes(p.status)) bad.push(`${p.code} ${p.status} 被熱急症鎖住，無法再評估`);
     if (p.status === 'RESTING' && p.restStartedAt === undefined) bad.push(`${p.code} 休息中但沒有起算時間`);
     if (p.status === 'COOLING' && p.coolingRoundStartAt === undefined) bad.push(`${p.code} 降溫中但沒有起算時間`);
   }
@@ -69,6 +70,9 @@ it.each(SEEDS)('隨機操作 seed %i', async (seed) => {
   const rnd = () => ((x = (x * 48271) % 2147483647) / 2147483647);
   const pick = <T,>(l: readonly T[]) => l[Math.floor(rnd() * l.length)]!;
   let now = at(0);
+  // 編號也由種子決定，失敗才能重現
+  const hex = (n: number) => Array.from({ length: n }, () => Math.floor(rnd() * 16).toString(16)).join('');
+  vi.spyOn(crypto, 'randomUUID').mockImplementation(() => `${hex(8)}-${hex(4)}-${hex(4)}-${hex(4)}-${hex(12)}`);
   db.purging = true;
   for (const t of db.tables) await t.clear();
   db.purging = false;
