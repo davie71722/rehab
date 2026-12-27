@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { add, btn, card, fillFull, go, key, measure, noHScroll, other, quick, start, tab, Taps, tile } from './helpers';
+import { add, btn, card, fillFull, go, key, measure, nextSbp, noHScroll, other, quick, start, tab, Taps, tile } from './helpers';
 
 /** 資深教官情境：站點晚開、整組進出、休息時間到、有人倒下 */
 test('教官演練', async ({ page }) => {
@@ -31,7 +31,7 @@ test('教官演練', async ({ page }) => {
   for (let i = 1; i <= 4; i++) {
     await expect(page.getByRole('heading', { level: 1 })).toContainText(`湖口-0${i}`);
     await t.tap('自己打數字');
-    for (const d of ['368', '105', '128', '78', '98', '16']) await t.temp(d);
+    for (const d of ['368', '105', nextSbp(), '78', '98', '16']) await t.temp(d);
     await t.tap(/^✔ 都正常/);
     await t.tap(/^✓ 可入室 列入/);
   }

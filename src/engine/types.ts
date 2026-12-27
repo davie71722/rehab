@@ -229,6 +229,9 @@ export interface SupplyOrder {
   receivedAt?: number;
 }
 
+/** ＋某台裝置正在量測某人，避免兩台重複量。id 為人員 id */
+export interface Claim { id: string; incidentId: string; dev: string; by: string; at: number }
+
 /** 某案件目前的全部資料 */
 export interface Snapshot {
   incident: Incident;
@@ -242,4 +245,5 @@ export interface Snapshot {
   moves: StationMove[];
   counts: SupplyCount[];
   orders: SupplyOrder[];
+  claims?: Claim[];
 }

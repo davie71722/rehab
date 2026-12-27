@@ -3,10 +3,12 @@
  * 每台裝置記得上次同步的內容（base），只送出「自己改了哪些欄位」，套用在最新的共用資料上，
  * 所以兩台改同一人的不同欄位不會互相覆蓋。
  */
-import type { Emergency, Person, Status, WorkRound } from '../engine/types';
+import { PROTOCOL } from '../config/protocol';
+import { enter } from '../engine/assess';
+import type { Assessment, Claim, Emergency, Person, Status, WorkRound } from '../engine/types';
 
 export const TABLES = [
-  'incidents', 'persons', 'rounds', 'assessments', 'coolings', 'emergencies', 'envs', 'stations', 'moves', 'counts', 'orders', 'photoRefs', 'events',
+  'incidents', 'persons', 'rounds', 'assessments', 'coolings', 'emergencies', 'envs', 'stations', 'moves', 'counts', 'orders', 'photoRefs', 'claims', 'events',
 ] as const;
 export type TableName = (typeof TABLES)[number];
 export type Row = { id: string } & Record<string, unknown>;
@@ -111,6 +113,12 @@ function mergePerson(server: Row, edits: FieldEdit[], before: Row): Row {
   return next;
 }
 
+/** 兩台幾乎同時開始量同一人：先開始的算數 */
+function heldByOther(cur: Row, mine: Row): boolean {
+  const [a, b] = [cur as unknown as Claim, mine as unknown as Claim];
+  return a.dev !== b.dev && a.at <= b.at && b.at - a.at < PROTOCOL.ui.claimMin * 60_000;
+}
+
 /** 把本機的修改套到共用資料上 */
 export function apply(server: Shared, ops: readonly Op[]): Shared {
   const next = Object.fromEntries(TABLES.map((t) => [t, { ...server[t] }])) as Shared;
@@ -119,6 +127,7 @@ export function apply(server: Shared, ops: readonly Op[]): Shared {
     const cur = rows[op.id];
     if (op.kind === 'add') {
       if (!cur) rows[op.id] = op.row;
+      else if (op.table === 'claims') { if (!heldByOther(cur, op.row)) rows[op.id] = op.row; }
       else if (op.table !== 'events') {
         // 兩台各自建立同一筆（同一輪次、同一站點設定）：以先到者為底，補上本機的內容
         const edits = fieldEdits(cur, op.row).filter((e) => e.value !== undefined);
@@ -127,12 +136,18 @@ export function apply(server: Shared, ops: readonly Op[]): Shared {
     } else if (op.kind === 'del') {
       // 別台已改過的就不刪
       if (cur && same(cur, op.before)) delete rows[op.id];
+    } else if (cur && op.table === 'claims') {
+      const next = applyEdits(op.before, op.edits);
+      if (!heldByOther(cur, next)) rows[op.id] = next;
     } else if (cur) {
       rows[op.id] = op.table === 'persons' ? mergePerson(cur, op.edits, op.before) : applyEdits(cur, op.edits);
     }
   }
   return normalize(next);
 }
+
+/** enter() 以 undefined 表示清除，回傳前由 clean() 去掉 */
+const drop = (patch: Partial<Person>): Record<string, unknown> => patch as Record<string, unknown>;
 
 const codeParts = (code: string) => code.match(/^(.*)-(\d+)$/);
 
@@ -171,6 +186,72 @@ export function normalize(s: Shared): Shared {
     emergencies[e.id] = { ...(e as unknown as Row), endedAt: e.startedAt, outcome: '誤觸' };
   }
 
+  // 一台解除或送醫、另一台同時指認：人與熱急症紀錄要對得起來，否則會卡在熱急症又打不開流程
+  const running = new Set((Object.values(emergencies) as unknown as Emergency[]).filter((e) => e.endedAt === undefined).map((e) => e.personId));
+  for (const p of list()) {
+    if (p.mergedInto) continue;
+    if (p.status !== 'EMERGENCY') {
+      // 還有人在計時就以熱急症為準
+      if (running.has(p.id)) {
+        const since = (Object.values(emergencies) as unknown as Emergency[]).find((e) => e.personId === p.id && e.endedAt === undefined)!.startedAt;
+        persons[p.id] = { ...persons[p.id]!, ...drop(enter('EMERGENCY', since)) };
+      }
+      continue;
+    }
+    if (running.has(p.id)) continue;
+    const last = (Object.values(emergencies) as unknown as Emergency[]).filter((e) => e.personId === p.id).sort((a, b) => b.endedAt! - a.endedAt! || (a.id < b.id ? -1 : 1))[0];
+    if (last?.outcome === '解除') persons[p.id] = { ...persons[p.id]!, ...drop(enter('MEDICAL', last.endedAt!)), emergencyClearedAt: last.endedAt };
+    else if (last?.outcome === '送醫') persons[p.id] = { ...persons[p.id]!, ...drop(enter('OUT', last.endedAt!)) };
+    else if (last) {
+      // 一台判誤觸、另一台指認了人：寧可繼續計時
+      const { endedAt: _e, outcome: _o, ...open } = last;
+      emergencies[last.id] = open as unknown as Row;
+    } else {
+      const id = `${p.id}-e${p.statusSince}`;
+      emergencies[id] = { id, incidentId: p.incidentId, personId: p.id, startedAt: p.statusSince, steps: {}, dangerSigns: [] };
+    }
+  }
+
+  // 兩台各量過同一人：以較晚的量測為準，較早的「可入室」不能蓋過較晚的不合格
+  const assessed = Object.values(s.assessments) as unknown as Assessment[];
+  const replaced = new Set(assessed.map((a) => a.correctedFrom).filter(Boolean));
+  const latest = new Map<string, Assessment>();
+  for (const a of assessed) {
+    if (replaced.has(a.id) || (a.kind !== 'ENTRY' && a.kind !== 'RELEASE')) continue;
+    const cur = latest.get(a.personId);
+    // 同一時間量的兩筆，取不合格的那筆
+    if (!cur || a.at > cur.at || (a.at === cur.at && a.result !== 'PASS')) latest.set(a.personId, a);
+  }
+  for (const p of list()) {
+    const a = latest.get(p.id);
+    if (a?.result === 'PASS' && p.status === 'READY' && a.at > (p.readyAt ?? p.statusSince)) {
+      // 兩次都合格：有效時間從較晚的那次起算
+      persons[p.id] = { ...persons[p.id]!, ...drop(enter('READY', a.at)) };
+      continue;
+    }
+    if (!a || a.result !== 'FAIL' || p.recheckAt !== undefined) continue;
+    const recheckAt = a.at + PROTOCOL.release.recheckMin * 60_000;
+    if (p.status === 'READY' && a.at >= (p.readyAt ?? p.statusSince)) {
+      persons[p.id] = { ...persons[p.id]!, ...drop(enter(a.toStatus === 'MEDICAL' ? 'MEDICAL' : 'UNASSESSED', a.at)), ...(a.toStatus === 'MEDICAL' ? {} : { recheckAt }) };
+    } else if (p.status === a.toStatus && (p.status === 'UNASSESSED' || p.status === 'RESTING') && a.at >= (p.restStartedAt ?? p.statusSince)) {
+      persons[p.id] = { ...persons[p.id]!, recheckAt };
+    }
+  }
+
+  // 斷線的裝置以為他還在火場內，別台已登記出來：以已出來為準，重新快篩最保險
+  for (const p of list()) {
+    if (p.status !== 'WORKING' || p.mergedInto) continue;
+    const mine = (Object.values(rounds) as unknown as WorkRound[]).filter((r) => r.personId === p.id).sort((a, b) => a.no - b.no);
+    if (mine.some((r) => r.outAt === undefined)) continue;
+    const out = Math.max(0, ...mine.map((r) => r.outAt!));
+    if (out >= p.statusSince) persons[p.id] = { ...persons[p.id]!, ...drop(enter('ARRIVED', out)) };
+    else {
+      const no = (mine.at(-1)?.no ?? 0) + 1;
+      const id = `${p.id}-r${no}`;
+      rounds[id] = { id, incidentId: p.incidentId, personId: p.id, no, inAt: p.statusSince };
+    }
+  }
+
   // 已不在作業中的人，不留下沒結束的輪次
   for (const r of Object.values(rounds) as unknown as WorkRound[]) {
     const p = persons[r.personId] as unknown as Person | undefined;
@@ -178,5 +259,5 @@ export function normalize(s: Shared): Shared {
       rounds[r.id] = { ...(r as unknown as Row), outAt: Math.max(r.inAt, p.statusSince) };
     }
   }
-  return { ...s, persons, rounds, emergencies };
+  return { ...s, persons: clean(persons), rounds, emergencies };
 }

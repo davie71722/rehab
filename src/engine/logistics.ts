@@ -4,6 +4,7 @@ import type { Protocol } from '../config/protocol';
 import type { Alert } from './alerts';
 import { coordText, googleMapsUrl } from './coords';
 import { byUrgency, dispatchList, type PersonInfo } from './people';
+import { codesText } from './scale';
 import { rehabPlace } from './site';
 import { estimatedWaterPerMin, supplyStatus, type SupplyStatus } from './supply';
 import { hhmm } from './time';
@@ -84,7 +85,7 @@ export function demandText(s: Snapshot, lines: readonly DemandLine[], owner: str
 /** 給現場指揮官的一鍵回報（§8 格式）。只含代號與人數，不含姓名與生命徵象。 */
 export function reportText(s: Snapshot, people: readonly PersonInfo[], now: number, p: Protocol): string {
   const n = (...st: PersonInfo['status'][]) => people.filter((i) => st.includes(i.status)).length;
-  const codes = (list: readonly PersonInfo[]) => list.map((i) => i.person.code).join('、');
+  const codes = (list: readonly PersonInfo[]) => codesText(list.map((i) => i.person.code));
   const ready = dispatchList(people, now);
   const late = people.filter((i) => i.overdue && i.status !== 'WORKING').sort(byUrgency);
   const over = people.filter((i) => i.overdue && i.status === 'WORKING');
@@ -94,7 +95,7 @@ export function reportText(s: Snapshot, people: readonly PersonInfo[], now: numb
     `${tag(s)}【Rehab 回報】${hhmm(now)}`,
     `案件：${[s.incident.location, s.incident.name].filter(Boolean).join(' ')}｜站點：${rehabPlace(s.station)}`,
     `可入室 ${ready.length} 人${ready.length ? `：${codes(ready)}` : ''}`,
-    `作業中 ${n('WORKING')}｜待篩檢 ${n('ARRIVED')}｜休息 ${n('RESTING')}｜降溫 ${n('COOLING')}｜醫療 ${n('MEDICAL')}｜熱急症 ${n('EMERGENCY')}`,
+    `到場 ${people.length} 人｜作業中 ${n('WORKING')}｜待篩檢 ${n('ARRIVED')}｜休息 ${n('RESTING')}｜降溫 ${n('COOLING')}｜醫療 ${n('MEDICAL')}｜熱急症 ${n('EMERGENCY')}`,
     ...(over.length ? [`作業逾時 ${over.length}：${codes(over)}`] : []),
     ...(late.length ? [`逾時未測 ${late.length}：${codes(late)}`] : []),
     ...infos.slice(0, 2).map((i) => {

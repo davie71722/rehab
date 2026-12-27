@@ -8,7 +8,7 @@ import { LOW_AIR } from '../engine/triage';
 import type {
   Assessment, AssessmentKind, CommanderDecision, Cooling, CoolingMethod, Emergency, EnvReading, Incident, LatLng, Station, StationMove, SupplyCount, SupplyOrder, Person, Vitals, WorkRound,
 } from '../engine/types';
-import { ActionError, changed, commit, created, tx, uid, type Change } from './commit';
+import { ActionError, changed, commit, committed, created, isReadOnly, tx, uid, type Change } from './commit';
 import { db } from './db';
 
 export const UNKNOWN_UNIT = '待確認';
@@ -179,7 +179,7 @@ export const applyHelmet = (personId: string, h: { unit?: string; name?: string;
     const patch: Partial<Person> = { name: h.name, unsure: h.unsure || undefined };
     if (p.unit === AUTO_UNIT && h.unit && (await untouched(p))) {
       const prefix = codePrefix(h.unit);
-      Object.assign(patch, { unit: h.unit, code: codeOf(prefix, await nextNumber(p.incidentId, prefix)), team: undefined });
+      Object.assign(patch, { unit: h.unit, code: codeOf(prefix, await nextNumber(p.incidentId, prefix)) });
     }
     const next = { ...p, ...patch };
     const events = [
@@ -392,7 +392,9 @@ export const correctAssessment = (assessmentId: string, vitals: Vitals, now = Da
     if (outcome.result === 'INCOMPLETE') return { outcome, events: [] };
 
     const since = orig.toStatus === orig.prior.status ? orig.prior.statusSince : orig.at;
-    const current = all.at(-1)!.id === assessmentId && p.status === orig.toStatus && p.statusSince === since;
+    const newest = all.at(-1)!.id === assessmentId;
+    // 兩台各量過一次時，可入室的起算時間可能來自另一筆；最新一筆更正為不合格，仍要撤回可入室
+    const current = newest && ((p.status === orig.toStatus && p.statusSince === since) || (p.status === 'READY' && outcome.result !== 'PASS'));
     const reapply = current && !isLocked(p) && !inEmergency;
     const toRed = outcome.result === 'RED' && !isLocked(p) && p.status !== 'OUT';
 
@@ -724,3 +726,33 @@ export const setResupply = (incidentId: string, resupplyMin: number, now = Date.
     if (!i) throw new ActionError('找不到案件');
     return [await commit({ incidentId, at: now, action: `補給來回時間改為 ${resupplyMin} 分` }, [changed('incidents', i, { resupplyMin })])];
   });
+
+// ── 多人量測 ──────────────────────────────────────────────
+
+/** 依代號順序，每 size 人編成一組；size 為 0 時清除編組 */
+export const autoTeam = (incidentId: string, unit: string, size: number, now = Date.now()) =>
+  tx(async () => {
+    const list = (await db.persons.where('incidentId').equals(incidentId).toArray())
+      .filter((p) => p.unit === unit && !p.mergedInto && p.status !== 'OUT')
+      .sort((a, b) => a.code.localeCompare(b.code, 'zh-Hant', { numeric: true }));
+    return [
+      await commit({ incidentId, at: now, action: size ? `${unit} 每 ${size} 人編一組` : `${unit} 取消編組` },
+        list.map((p, i) => changed('persons', p, { team: size ? Math.floor(i / size) + 1 : undefined }))),
+    ];
+  });
+
+/** 告訴其他裝置這台正在量這位。不寫事件紀錄，也不影響復原 */
+export async function claimPerson(incidentId: string, personId: string, dev: string, by: string, now = Date.now()) {
+  if (isReadOnly()) return;
+  const cur = await db.claims.get(personId);
+  if (cur && cur.dev !== dev && now - cur.at < P.ui.claimMin * MIN) return;
+  await db.claims.put({ id: personId, incidentId, dev, by, at: now });
+  committed.dispatchEvent(new Event('commit'));
+}
+/** 沒有判定就離開：讓其他裝置可以接手 */
+export async function releaseClaim(personId: string, dev: string) {
+  const cur = await db.claims.get(personId);
+  if (isReadOnly() || cur?.dev !== dev) return;
+  await db.claims.delete(personId);
+  committed.dispatchEvent(new Event('commit'));
+}

@@ -1,9 +1,10 @@
 import type { Protocol } from '../config/protocol';
-import { isAssessDue, isNonEntryOverdue, type PersonInfo } from './people';
+import { isAssessDue, isNonEntryOverdue, readyExpiresAt, type PersonInfo } from './people';
+import { codesText } from './scale';
 import { MIN, wholeMin } from './time';
 import type { Emergency } from './types';
 
-export type AlertKind = 'EMERGENCY' | 'WORK_OVERTIME' | 'ARRIVED_OVERDUE' | 'COOLING_OVERDUE' | 'MEDICAL_OVERDUE' | 'ASSESS_DUE' | 'SUPPLY_RED' | 'STATION_REVIEW' | 'SUPPLY_LOW' | 'NON_ENTRY_OVERDUE';
+export type AlertKind = 'EMERGENCY' | 'WORK_OVERTIME' | 'ARRIVED_OVERDUE' | 'COOLING_OVERDUE' | 'MEDICAL_OVERDUE' | 'ASSESS_DUE' | 'SUPPLY_RED' | 'STATION_REVIEW' | 'SUPPLY_LOW' | 'NON_ENTRY_OVERDUE' | 'READY_EXPIRING';
 
 export interface Alert {
   kind: AlertKind;
@@ -16,8 +17,10 @@ export interface Alert {
 }
 
 const names = (list: PersonInfo[]) => {
-  const head = list.slice(0, 3).map((i) => i.person.code).join('、');
-  return list.length > 3 ? `${head} 等` : head;
+  // 人多時以分隊縮寫，例如「湖口-01～05；新豐-02 等」
+  const units = [...new Set(list.map((i) => i.person.unit))];
+  const head = codesText(list.filter((i) => units.slice(0, 3).includes(i.person.unit)).map((i) => i.person.code));
+  return units.length > 3 ? `${head} 等` : head;
 };
 
 /** §10 警示，同類合併成一列，依順位排序 */
@@ -56,6 +59,8 @@ export function buildAlerts(
   add(4, 'MEDICAL_OVERDUE', medical, `${medical.length} 人醫療評估中，滿 ${p.medical.monitorMaxMin} 分鐘未監測：${names(medical)}`);
   const due = people.filter(isAssessDue);
   add(4, 'ASSESS_DUE', due, `${due.length} 人時間到，請重新量測：${names(due)}`);
+  const ending = people.filter((i) => i.status === 'READY' && readyExpiresAt(i.person, p) - now <= p.ui.expireSoonMin * MIN);
+  add(4, 'READY_EXPIRING', ending, `${ending.length} 人的可入室資格 ${p.ui.expireSoonMin} 分鐘內到期：${names(ending)}`);
   const nonEntry = people.filter((i) => isNonEntryOverdue(i, now, p));
   add(7, 'NON_ENTRY_OVERDUE', nonEntry, `${nonEntry.length} 位非入室人員逾時未評估：${names(nonEntry)}`);
   return alerts.sort((a, b) => a.level - b.level);

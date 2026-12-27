@@ -5,7 +5,8 @@ import { ENTRY_ROLE } from '../config/units';
 import * as act from '../db/actions';
 import { db } from '../db/db';
 import type { Alert } from '../engine/alerts';
-import { assessQueue, byUrgency, dispatchList, teamsOf, effectiveAssessments, type PersonInfo } from '../engine/people';
+import { assessQueue, byUrgency, dispatchList, readyExpiresAt, teamsOf, effectiveAssessments, type PersonInfo } from '../engine/people';
+import { codesText, insideTeams } from '../engine/scale';
 import { COOL_DOWN_TIP, hydrationText, protocolTable, STATUS_LABEL } from '../engine/text';
 import { clock, elapsed, hhmm, MIN, wholeMin } from '../engine/time';
 import { type CoolingMethod, type IncidentType, type Status } from '../engine/types';
@@ -17,7 +18,7 @@ import { AssessmentLine, Gone } from './assess';
 import { display, FIELD_LABEL, parse } from './form';
 import { useApp } from './context';
 import { beep, copyText, unlockAudio, type View } from './hooks';
-import { Face, HeatTag, Keypad, matches, RolePicker, SearchBox, StatusChip, timerOf, Title, UnitPicker } from './parts';
+import { Face, HeatTag, Keypad, matches, More, RolePicker, SearchBox, StatusChip, timerOf, Title, UnitFilter, UnitPicker } from './parts';
 
 export const needsDecon = (types: IncidentType[]) => types.includes('化學') || types.includes('工廠');
 export const Decon = () => {
@@ -34,6 +35,7 @@ const ALERT_VIEW: Record<Exclude<Alert['kind'], 'EMERGENCY'>, View> = {
   MEDICAL_OVERDUE: { v: 'people', status: 'MEDICAL' },
   NON_ENTRY_OVERDUE: { v: 'people' },
   ASSESS_DUE: { v: 'check', queue: true },
+  READY_EXPIRING: { v: 'dispatch' },
   SUPPLY_RED: { v: 'supply' },
   SUPPLY_LOW: { v: 'supply' },
   STATION_REVIEW: { v: 'site' },
@@ -117,6 +119,7 @@ export function People({ status, alerts, alarm }: { status?: string; alerts: Ale
         <button type="button" className="btn primary" disabled={!count('ARRIVED')} onClick={() => go({ v: 'screen' })}>快篩 {count('ARRIVED')} 人</button>
         <button type="button" className="btn primary" disabled={!due} onClick={() => go({ v: 'check', queue: true })}>量測 {due} 人</button>
       </div>
+      {!wall && !q && (!status || status === 'WORKING') && <InsideBoard unit={unit} />}
       <section className="card stack">
         <h2>人員 {people.length} 人</h2>
         <div className="scroller" role="group" aria-label="狀態篩選">
@@ -125,12 +128,7 @@ export function People({ status, alerts, alarm }: { status?: string; alerts: Ale
             <button key={s} type="button" className="btn sm" data-status={s} aria-pressed={status === s} onClick={() => go({ v: 'people', status: s }, true)}>{STATUS_LABEL[s]} {count(s)}</button>
           ))}
         </div>
-        {units.length > 1 && (
-          <div className="scroller" role="group" aria-label="分隊篩選">
-            <button type="button" className="btn sm" aria-pressed={!unit} onClick={() => setUnit('')}>全部分隊</button>
-            {units.map((u) => <button key={u} type="button" className="btn sm" aria-pressed={unit === u} onClick={() => setUnit(u)}>{u}</button>)}
-          </div>
-        )}
+        <UnitFilter units={units} value={unit} onChange={setUnit} count={(u) => people.filter((i) => i.person.unit === u && (!status || i.status === status)).length} />
         {people.length > 0 && (
           <div className="row nowrap">
             <div className="grow"><SearchBox value={q} onChange={setQ} /></div>
@@ -147,8 +145,30 @@ export function People({ status, alerts, alarm }: { status?: string; alerts: Ale
             </button>
           ))}
         </div>
-      ) : <div className="people">{list.map((i) => <PersonCard key={i.person.id} i={i} />)}</div>}
+      ) : <div className="people"><More list={list} first={P.ui.longList}>{(i) => <PersonCard key={i.person.id} i={i} />}</More></div>}
     </div>
+  );
+}
+
+/** 火場內依小組列出，最早該出來的在前；一鍵整組到站 */
+function InsideBoard({ unit }: { unit: string }) {
+  const { people, now, go, run } = useApp();
+  const teams = insideTeams(people, now, P).filter((t) => !unit || t.unit === unit);
+  if (!teams.length) return null;
+  return (
+    <section className="card stack" aria-label="火場內">
+      <h2>🔥 火場內 <span className="muted">{teams.reduce((n, t) => n + t.members.length, 0)} 人，{teams.length} 組</span></h2>
+      {teams.map((t) => (
+        <div key={t.key} className={`team ${t.overdue ? 'over' : ''}`} data-team={t.key}>
+          <span>
+            <b>{t.unit}{t.no ? ` 第 ${t.no} 組` : ' 未編組'}</b> {t.members.length} 人<br />
+            <b className="num big">{clock(elapsed(t.inAt, now))}</b> <span className={t.overdue ? 'why' : 'muted'}>{t.overdue ? '逾時，請通知出場' : `${hhmm(t.dueAt)} 該出來`}</span><br />
+            <span className="muted">{codesText(t.members.map((i) => i.person.code))}</span>
+          </span>
+          <button type="button" className="btn primary" onClick={async () => { if (await run(() => act.arrivePersons(t.members.map((i) => i.person.id)), `${t.unit} ${t.members.length} 人到站`)) go({ v: 'screen' }); }}>整組到站</button>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -159,7 +179,10 @@ export function Dispatch() {
   const chosen = list.filter((i) => picked.includes(i.person.id)).map((i) => i.person.id);
   const toggle = (id: string) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   const teams = teamsOf(people).filter((t) => t.members.some((i) => i.status === 'READY'));
-  const text = `可入室 ${list.length} 人：${list.map((i) => i.person.code).join('、')}`;
+  const text = `可入室 ${list.length} 人：${codesText(list.map((i) => i.person.code))}`;
+  const units = [...new Set(list.map((i) => i.person.unit))];
+  const flip = (ids: string[]) => setPicked(ids.every((id) => picked.includes(id)) ? picked.filter((x) => !ids.includes(x)) : [...new Set([...picked, ...ids])]);
+  const idsOf = (u?: string) => list.filter((i) => !u || i.person.unit === u).map((i) => i.person.id);
   return (
     <div className="page">
       <Title onBack={back}>入室：可入室 {list.length} 人</Title>
@@ -185,6 +208,12 @@ export function Dispatch() {
           })}
         </section>
       )}
+      {list.length > 1 && (
+        <div className="scroller" role="group" aria-label="一次選多人">
+          <button type="button" className="btn sm" aria-pressed={idsOf().every((id) => picked.includes(id))} onClick={() => flip(idsOf())}>全選 {list.length} 人</button>
+          {units.length > 1 && units.map((u) => <button key={u} type="button" className="btn sm" aria-pressed={idsOf(u).every((id) => picked.includes(id))} onClick={() => flip(idsOf(u))}>{u} {idsOf(u).length}</button>)}
+        </div>
+      )}
       <div className="people">
         {list.map((i) => {
           const on = picked.includes(i.person.id);
@@ -198,6 +227,7 @@ export function Dispatch() {
                 {i.completedRounds === 0
                   ? <b>首次進場，請留意</b>
                   : `已 ${i.completedRounds} 輪，累積作業 ${wholeMin(i.workMs)} 分，休息 ${wholeMin(elapsed(i.person.restStartedAt ?? now, now))} 分`}
+                <br /><span className="muted num">{hhmm(readyExpiresAt(i.person, P))} 到期</span>
                 {i.completedRounds + 1 >= P.work.considerSwapFromRound && <><br /><b>第 {i.completedRounds + 1} 輪：考慮換人</b></>}
               </span>
             </button>
@@ -521,7 +551,7 @@ export function PersonPage({ id }: { id: string }) {
 
 /** 編組與姓名：讓代號對得上人 */
 export function Roster() {
-  const { people, back } = useApp();
+  const { people, snap, back, run } = useApp();
   const units = [...new Set(people.map((i) => i.person.unit))];
   const [unit, setUnit] = useState(units[0] ?? '');
   const list = people.filter((i) => i.person.unit === unit).sort((a, b) => Number(Boolean(b.person.unsure)) - Number(Boolean(a.person.unsure)) || a.person.code.localeCompare(b.person.code, 'zh-Hant', { numeric: true }));
@@ -530,6 +560,14 @@ export function Roster() {
       <Title onBack={back}>編組與姓名</Title>
       <p className="muted">姓名可只填姓或綽號，讓代號對得上人。回報與分享文字不會帶出姓名。</p>
       <div className="scroller">{units.map((u) => <button key={u} type="button" className="btn quiet" aria-pressed={unit === u} onClick={() => setUnit(u)}>{u}</button>)}</div>
+      {list.length > 1 && (
+        <section className="card stack">
+          <h2>{unit} {list.length} 人一次編組 <span className="muted small">依代號順序</span></h2>
+          <div className="grid4">
+            {[2, 3, 4, 5].map((n) => <button key={n} type="button" className="btn sm" onClick={() => run(() => act.autoTeam(snap.incident.id, unit, n), `${unit} 每 ${n} 人一組`)}>每 {n} 人</button>)}
+          </div>
+        </section>
+      )}
       <div className="people">{list.map((i) => <RosterRow key={i.person.id} i={i} />)}</div>
     </div>
   );

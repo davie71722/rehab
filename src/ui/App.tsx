@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PROTOCOL as P } from '../config/protocol';
 import { collapse, createIncident, expireReady } from '../db/actions';
 import { ActionError, undo } from '../db/commit';
@@ -42,6 +42,8 @@ const PARENT: Partial<Record<View['v'], View['v']>> = {
   arrive: 'people', screen: 'people', person: 'people', recheck: 'people', observe: 'people', correct: 'people', rephoto: 'people',
   supply: 'site', demand: 'site', mapImage: 'site', sync: 'report', log: 'report',
 };
+
+const LISTS: readonly View['v'][] = ['home', 'people'];
 
 export function App() {
   const now = useNow();
@@ -122,7 +124,14 @@ export function App() {
     document.addEventListener('pointerdown', unlockAudio);
     return () => document.removeEventListener('pointerdown', unlockAudio);
   }, []);
-  useEffect(() => { main.current?.scrollTo(0, 0); }, [view]);
+  // 由子頁回到名單時停在原來的位置，不必從頭找
+  const places = useRef<Partial<Record<View['v'], number>>>({});
+  const from = useRef<View['v']>(view.v);
+  useLayoutEffect(() => {
+    const child = PARENT[from.current] !== undefined;
+    from.current = view.v;
+    main.current?.scrollTo(0, child && LISTS.includes(view.v) ? places.current[view.v] ?? 0 : 0);
+  }, [view]);
   // 可入室逾時：畫面已依時間推導，這裡把退回寫進紀錄
   const expired = snap.persons.some((p) => p.status === 'READY' && people.find((i) => i.person.id === p.id)?.status === 'UNASSESSED');
   useEffect(() => { if (expired && sync.role !== 'view') void expireReady(snap.incident.id); }, [expired, snap.incident.id, sync.role]);
@@ -152,7 +161,7 @@ export function App() {
     switch (view.v) {
       case 'event': return <EventPage key={snap.incident.id} />;
       case 'home': return <GatePage alerts={alerts} alarm={alarmBar} />;
-      case 'check': return <CheckPage key={view.id ?? (view.queue ? 'queue' : 'new')} id={view.id} queue={view.queue} />;
+      case 'check': return <CheckPage key={view.id ?? (view.queue ? 'queue' : 'new')} id={view.id} queue={view.queue} unit={view.unit} />;
       case 'dispatch': return <Dispatch />;
       case 'people': return <People status={view.status} alerts={alerts} alarm={alarmBar} />;
       case 'arrive': return <Arrive />;
@@ -188,7 +197,7 @@ export function App() {
           </button>
         )}
         <div className="stage">
-          <main className="main" ref={main} inert={Boolean(shown)}>
+          <main className="main" ref={main} inert={Boolean(shown)} onScroll={(e) => { if (LISTS.includes(view.v)) places.current[view.v] = e.currentTarget.scrollTop; }}>
             {!P.approved && <p className="trial-bar" role="note">草案，未經核定｜判定僅供參考，以指揮體系與醫療指導為準</p>}
             {page()}
           </main>

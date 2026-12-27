@@ -64,9 +64,13 @@ export const card = (page: Page, code: string) => page.locator(`[data-code="${co
 export const count = (page: Page, k: 'GO' | 'HOLD' | 'NO' | 'IN') => page.locator(`[data-count=${k}]`);
 export const tile = (page: Page, i: number) => page.locator('.tile').nth(i);
 
+/** 每人給不同的血壓：和上一位完全相同時，App 會要求確認 */
+let serial = 0;
+export const nextSbp = () => String(112 + (serial++ % 36));
+
 /** 自己打完整一套，停在判定按鈕 */
 export async function fillFull(page: Page, v: Partial<Record<'temp' | 'hr' | 'sbp' | 'dbp' | 'spo2' | 'rr', string>> = {}) {
-  const all = { temp: '368', hr: '88', sbp: '128', dbp: '78', spo2: '98', rr: '16', ...v };
+  const all = { temp: '368', hr: '88', sbp: nextSbp(), dbp: '78', spo2: '98', rr: '16', ...v };
   await btn(page, '自己打數字').click();
   // 每格位數足夠會自動跳下一格
   for (const k of ['temp', 'hr', 'sbp', 'dbp', 'spo2', 'rr'] as const) await key(page, all[k]);
@@ -80,7 +84,7 @@ export const hold = (page: Page) => btn(page, /^⏸ 暫緩 \d/);
 export const no = (page: Page) => btn(page, /^✕ 不可入室/);
 
 /** 名單卡片上的「量測」（卡片本身也是按鈕） */
-export const measure = (page: Page, code: string) => card(page, code).getByRole('button', { name: '量測', exact: true }).click();
+export const measure = (page: Page, code: string) => card(page, code).getByRole('button', { name: /^(量測|判定)$/ }).click();
 
 export async function makeReady(page: Page, code: string) {
   await tab(page, '進場');

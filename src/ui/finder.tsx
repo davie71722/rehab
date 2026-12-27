@@ -1,6 +1,7 @@
 /** 取景畫面：頭盔與生理監視器共用。相機開不了時改用手機的相機 App。 */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { OCR_MB, prepareOcr, useOcr } from '../ocr/client';
+import { openCamera, restCamera } from './camera';
 import { useApp } from './context';
 import { fromFile, fromVideo, type Shot } from './photo';
 
@@ -19,24 +20,28 @@ export function Finder({ label, hint, onShot, children }: {
   const busy = useRef(false);
   useEffect(prepareOcr, []);
   useEffect(() => {
-    let stream: MediaStream | undefined;
-    let stopped = false;
+    let left = false;
     const start = async () => {
       if (!navigator.mediaDevices?.getUserMedia) return setError('這個瀏覽器不能直接開相機');
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } });
-        if (stopped) return stream.getTracks().forEach((t) => t.stop());
+        const stream = await openCamera();
+        if (left || !video.current) return;
         track.current = stream.getVideoTracks()[0];
-        if ((track.current?.getCapabilities?.() as { torch?: boolean } | undefined)?.torch) setTorch(false);
-        video.current!.srcObject = stream;
-        await video.current!.play();
+        const caps = track.current?.getCapabilities?.() as { torch?: boolean } | undefined;
+        if (caps?.torch) setTorch(Boolean((track.current!.getSettings() as { torch?: boolean }).torch));
+        track.current!.onended = () => { if (!left) void start(); };
+        video.current.srcObject = stream;
+        await video.current.play();
         setError('');
       } catch {
-        if (!stopped) setError('相機沒有開啟，請允許相機權限');
+        if (!left) setError('相機沒有開啟，請允許相機權限');
       }
     };
     void start();
-    return () => { stopped = true; stream?.getTracks().forEach((t) => t.stop()); };
+    // 切到其他 App 時相機會關掉，回來要重開
+    const back = () => { if (document.visibilityState === 'visible') void start(); };
+    document.addEventListener('visibilitychange', back);
+    return () => { left = true; document.removeEventListener('visibilitychange', back); restCamera(); };
   }, []);
   const once = async (make: () => Shot | Promise<Shot>) => {
     if (busy.current) return;

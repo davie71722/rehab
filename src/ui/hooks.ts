@@ -31,12 +31,13 @@ export function useSnapshot(): Snapshot | null | undefined {
     const incident = open.find((i) => i.id === active) ?? open[0];
     if (!incident) return null;
     const of = { incidentId: incident.id };
-    const [persons, rounds, assessments, coolings, emergencies, envs, station, moves, counts, orders] = await Promise.all([
+    const [persons, rounds, assessments, coolings, emergencies, envs, station, moves, counts, orders, claims] = await Promise.all([
       db.persons.where(of).toArray(), db.rounds.where(of).toArray(), db.assessments.where(of).toArray(),
       db.coolings.where(of).toArray(), db.emergencies.where(of).toArray(), db.envs.where(of).sortBy('at'),
       db.stations.get(incident.id), db.moves.where(of).sortBy('at'), db.counts.where(of).toArray(), db.orders.where(of).toArray(),
+      db.claims.where(of).toArray(),
     ]);
-    return { incident, persons, rounds, assessments, coolings, emergencies, envs, station, moves, counts, orders };
+    return { incident, persons, rounds, assessments, coolings, emergencies, envs, station, moves, counts, orders, claims };
   });
 }
 
@@ -46,7 +47,7 @@ export const usePhotos = (incidentId: string): Record<string, string> =>
 
 export type View =
   | { v: 'event' } | { v: 'home' } | { v: 'people'; status?: string } | { v: 'site' } | { v: 'supply' } | { v: 'report' }
-  | { v: 'check'; id?: string; queue?: boolean } | { v: 'dispatch' } | { v: 'arrive' } | { v: 'screen'; first?: string }
+  | { v: 'check'; id?: string; queue?: boolean; unit?: string } | { v: 'dispatch' } | { v: 'arrive' } | { v: 'screen'; first?: string }
   | { v: 'person'; id: string } | { v: 'recheck'; id: string } | { v: 'observe'; id: string } | { v: 'correct'; id: string } | { v: 'rephoto'; id: string }
   | { v: 'add' } | { v: 'roster' } | { v: 'grid' } | { v: 'env' } | { v: 'mapImage' } | { v: 'demand' } | { v: 'sync' } | { v: 'log' };
 

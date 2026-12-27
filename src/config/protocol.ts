@@ -140,6 +140,16 @@ export const PROTOCOL: Protocol = {
     syncStaleSec: 60,
     /** 表格填到一半被打斷時，內容保留多久；超過就要重量 */
     draftKeepMin: 10,
+    /** 可入室資格剩這麼久時提醒 */
+    expireSoonMin: 10,
+    /** 估計量測速度時，看最近多久的紀錄 */
+    paceWindowMin: 15,
+    /** 別台開始量測某人後，多久內其他裝置先跳過他 */
+    claimMin: 3,
+    /** 血壓與這段時間內量的另一人完全相同時，要求確認不是殘留的數字 */
+    sameBpMin: 15,
+    /** 名單超過此人數時，顯示搜尋與分隊篩選，各組先列出前幾位 */
+    longList: 8,
   },
 
   /** 防誤鍵的可輸入範圍，不是臨床切點。超出範圍視為未填。 */
@@ -214,6 +224,6 @@ export interface Protocol {
     waterMinutes: number;
   };
   station: { walkWarnMin: number; windSectorDeg: number };
-  ui: { undoSec: number; muteMin: number; alarmRepeatSec: number; syncStaleSec: number; draftKeepMin: number };
+  ui: { undoSec: number; muteMin: number; alarmRepeatSec: number; syncStaleSec: number; draftKeepMin: number; expireSoonMin: number; paceWindowMin: number; claimMin: number; sameBpMin: number; longList: number };
   inputLimits: { temp: Range; hr: Range; sbp: Range; dbp: Range; rr: Range; spo2: Range; spco: Range; airC: Range; rh: Range };
 }

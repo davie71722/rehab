@@ -11,7 +11,7 @@ import { hhmm } from '../engine/time';
 import type { TempMethod, Vitals } from '../engine/types';
 import { SYMPTOM_GROUPS } from './assess';
 import { useApp } from './context';
-import { dropDraft, getDraft, setDraft, type Draft } from './drafts';
+import { dropDraft, getDraft, setDraft, type Draft } from '../db/drafts';
 import { display, FIELD_LABEL, isFull, lastMethod, parse, rememberMethod, type VitalField } from './form';
 import { Face, Keypad, MethodPicker, SymptomPicker, Title } from './parts';
 

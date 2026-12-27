@@ -60,7 +60,9 @@ async function load(base: string): Promise<Models> {
   return { det: await make(det!), rec: await make(rec!), dict: new TextDecoder().decode(dict).split('\n') };
 }
 
-let queue = Promise.resolve();
+/** 監視器先讀：量測的人在等；頭盔可以慢慢來 */
+const jobs: Extract<ToWorker, { type: 'read' }>[] = [];
+let busy = false;
 self.onmessage = ({ data: m }: MessageEvent<ToWorker>) => {
   if (m.type === 'load') {
     models ??= load(m.base);
@@ -68,7 +70,16 @@ self.onmessage = ({ data: m }: MessageEvent<ToWorker>) => {
     return;
   }
   // 一張一張來，避免同時佔用記憶體
-  queue = queue.then(async () => {
+  jobs.push(m);
+  void work();
+};
+
+async function work() {
+  if (busy) return;
+  busy = true;
+  while (jobs.length) {
+    const urgent = jobs.findIndex((j) => j.what === 'monitor');
+    const m = jobs.splice(Math.max(0, urgent), 1)[0]!;
     try {
       if (!models) throw new Error('尚未載入');
       const device = m.what === 'monitor';
@@ -77,5 +88,8 @@ self.onmessage = ({ data: m }: MessageEvent<ToWorker>) => {
     } catch {
       post({ type: 'error', id: m.id });
     }
-  });
-};
+    // 讓出執行緒，才收得到剛送來的監視器照片
+    await new Promise((ok) => setTimeout(ok, 0));
+  }
+  busy = false;
+}

@@ -13,9 +13,11 @@ export class ActionError extends Error {}
 export const committed = new EventTarget();
 let readOnly = false;
 export const setReadOnly = (on: boolean) => { readOnly = on; };
+export const isReadOnly = () => readOnly;
 let operator = '';
 /** 進入系統時填的姓名，記在每一筆事件上 */
 export const setOperator = (name: string) => { operator = name; };
+export const operatorName = () => operator;
 
 export const uid = () =>
   typeof crypto.randomUUID === 'function'

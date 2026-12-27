@@ -131,7 +131,7 @@ test('出火場後：休息未滿不能入室、漏填擋下、不符合暫緩�
   await expect(verdict).toContainText('休息時間 0 分鐘（須 ≥ 30 分鐘）');
   await expect(go(page)).toBeDisabled();
   await page.clock.fastForward('16:00');
-  await fillFull(page);
+  await fillFull(page, { sbp: '128' });
   await tile(page, 3).click();
   await btn(page, '退格', true).click();
   await btn(page, '退格', true).click();

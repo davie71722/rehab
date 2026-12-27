@@ -174,3 +174,27 @@ export function Face({ id, code, large }: { id: string; code: string; large?: bo
   const size = large ? 'face-l' : 'face-s';
   return src ? <img className={`helmet ${size}`} src={src} alt={`${code} 的頭盔`} /> : <span className={`helmet none ${size}`} aria-hidden>{code.split('-').at(-1)}</span>;
 }
+
+/** 長名單先列前幾位，其餘按了才展開 */
+export function More<T>({ list, first, children }: { list: readonly T[]; first: number; children: (x: T) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const shown = open || list.length <= first + 2 ? list : list.slice(0, first);
+  return (
+    <>
+      {shown.map(children)}
+      {shown.length < list.length && <button type="button" className="btn sm block" onClick={() => setOpen(true)}>顯示其餘 {list.length - shown.length} 人 ▼</button>}
+    </>
+  );
+}
+
+/** 分隊依固定順序排列，位置不會跳動 */
+const byUnit = (a: string, b: string) => {
+  const at = (u: string) => { const n = (UNITS as readonly string[]).indexOf(u); return n < 0 ? UNITS.length : n; };
+  return at(a) - at(b) || a.localeCompare(b, 'zh-Hant');
+};
+export const UnitFilter = ({ units, value, onChange, count }: { units: readonly string[]; value: string; onChange: (u: string) => void; count: (u: string) => number }) => (units.length > 1 ? (
+  <div className="scroller" role="group" aria-label="分隊篩選">
+    <button type="button" className="btn sm" aria-pressed={!units.includes(value)} onClick={() => onChange('')}>全部分隊</button>
+    {[...units].sort(byUnit).map((u) => <button key={u} type="button" className="btn sm" aria-pressed={value === u} onClick={() => onChange(u)}>{u} {count(u)}</button>)}
+  </div>
+) : null);

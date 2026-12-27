@@ -28,6 +28,16 @@ function take(src: CanvasImageSource, w: number, h: number): Shot {
 
 export const fromVideo = (v: HTMLVideoElement) => take(v, v.videoWidth, v.videoHeight);
 
+/** 保存的縮圖放大成辨識用的尺寸 */
+export function fromDataUrl(data: string): Promise<Pixels> {
+  return new Promise((ok, no) => {
+    const img = new Image();
+    img.onload = () => ok(take(img, img.naturalWidth, img.naturalHeight).pixels);
+    img.onerror = () => no(new Error('無法讀取照片'));
+    img.src = data;
+  });
+}
+
 export function fromFile(file: File): Promise<Shot> {
   const url = URL.createObjectURL(file);
   return new Promise<Shot>((ok, no) => {

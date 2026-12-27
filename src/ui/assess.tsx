@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PROTOCOL as P } from '../config/protocol';
-import { undo } from '../db/commit';
-import { correctAssessment, submitAssessment, type AssessedResult } from '../db/actions';
+import { operatorName, undo } from '../db/commit';
+import { claimPerson, correctAssessment, submitAssessment, type AssessedResult } from '../db/actions';
+import { deviceId, deviceSpread } from '../db/device';
+import { nextFor } from '../engine/scale';
+import { useSync } from '../sync/client';
 import { applyDecision, assess, isLocked, type AssessOutcome } from '../engine/assess';
 import { readMonitor } from '../ocr/client';
 import { byUrgency, effectiveAssessments, prevHrOf, type PersonInfo } from '../engine/people';
@@ -13,7 +16,7 @@ import { EXIT_EVENTS, HEAT_SYMPTOMS, LOW_AIR, MEDICAL_SYMPTOMS, MENTAL_SIGNS, re
 import { TEMP_METHODS, type Assessment, type TempMethod, type Vitals } from '../engine/types';
 import { useApp } from './context';
 import { display, FIELD_LABEL, isFull, lastMethod, maxDigits, parse, rememberMethod, toDigits, type Digits, type VitalField } from './form';
-import { getDraft, setDraft } from './drafts';
+import { beginReading, getDraft, setDraft } from '../db/drafts';
 import { Finder } from './finder';
 import { Face, Keypad, MethodPicker, Readout, StatusChip, SymptomPicker, Title } from './parts';
 import type { Shot } from './photo';
@@ -120,7 +123,12 @@ export function ScreenFlow({ first }: { first?: string }) {
   // 鎖定目前這位，避免計時更新造成順序跳動
   const [currentId, setCurrentId] = useState<string | undefined>(first);
   const waiting = queue.filter((i) => !skipped.includes(i.person.id));
-  const current = queue.find((i) => i.person.id === currentId) ?? waiting[0];
+  // 多台一起快篩時，各台做不同的人
+  const sync = useSync();
+  const shared = sync.on && sync.role === 'edit';
+  const current = queue.find((i) => i.person.id === currentId) ?? nextFor(waiting, snap.claims, deviceId, sync.on ? deviceSpread : 0, now, P);
+  const claimId = shared ? current?.person.id : undefined;
+  useEffect(() => { if (claimId) void claimPerson(snap.incident.id, claimId, deviceId, operatorName()); }, [claimId, snap.incident.id]);
   useEffect(() => {
     if (current && current.person.id !== currentId) setCurrentId(current.person.id);
   }, [current, currentId]);
@@ -290,13 +298,19 @@ export function VitalsForm({ spec, initial = {}, method: startMethod, camera, dr
     if (!following || following === 'spco') finish();
     else activate(following);
   };
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const read = async (s: Shot) => {
     setFinder(false);
     setActive(undefined);
     setReading(true);
+    const keep = draftId ? beginReading(draftId) : undefined;
     const r = await readMonitor(s.pixels);
     const values = toDigits(r?.values ?? {});
     const got = spec.numbers.filter((f) => values[f] !== undefined);
+    // 已經離開這一頁：結果存起來，回名單可以接著判定
+    const fresh = keep ? keep(values, got.filter((f) => f !== 'spco' && r!.unsure.includes(f)), method) : true;
+    if (!mounted.current || !fresh) return;
     setDigits((d) => ({ ...d, ...Object.fromEntries(got.map((f) => [f, values[f]])) }));
     setUnseen((u) => [...u.filter((f) => !got.includes(f)), ...got.filter((f) => f !== 'spco' && r!.unsure.includes(f))]);
     setShot({ thumb: s.thumb, got });

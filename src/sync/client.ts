@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from 'react';
 import { ActionError, committed, setReadOnly } from '../db/commit';
 import { db } from '../db/db';
+import { clearDrafts } from '../db/drafts';
 import type { EventLog, Incident, Photo, PhotoRef } from '../engine/types';
 import { newSecret, open, seal, type Sealed } from './crypto';
 import { apply, clean, diff, emptyShared, same, TABLES, type Op, type Row, type Shared } from './merge';
@@ -472,6 +473,8 @@ export async function purgeIncident(incidentId: string) {
       db.purging = false;
     }
   });
+  clearDrafts();
+  localStorage.removeItem('rehab.toRead');
   if (state.endedIncident === incidentId) set({ endedIncident: undefined });
 }
 export const keepEnded = () => set({ endedIncident: undefined });
